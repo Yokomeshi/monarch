@@ -5,7 +5,7 @@
 export type FloorTexture = 'planks' | 'tiles' | 'none'
 
 export interface MaterialRequest {
-  /** 'floor', 'ceiling' or 'walls' (the surfaces of room() and walls()), or the .name of an object in the scene. */
+  /** 'floor', 'ceiling' or 'walls' (the surfaces of room() and walls()), 'doors' or 'windows' (the leaves and the glass), or the .name of an object in the scene. */
   target: string
   /** '#rrggbb'. With a texture, the colour the texture is made in. */
   color?: string
@@ -30,7 +30,7 @@ const unit = (value: unknown): number | undefined => (typeof value === 'number' 
 /** The request for the tool's input, or what is wrong with it, as text for the model. */
 export function parseMaterial(input: Record<string, unknown>): MaterialRequest | string {
   const target = typeof input.target === 'string' ? input.target.trim() : ''
-  if (!target || target.length > 64) return 'target must be floor, ceiling, walls, or the .name of an object in the scene.'
+  if (!target || target.length > 64) return 'target must be floor, ceiling, walls, doors, windows, or the .name of an object in the scene.'
   const request: MaterialRequest = { target }
   if (input.color !== undefined) {
     if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) return 'color must be a hex colour like "#b98c5a".'
