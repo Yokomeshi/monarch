@@ -20,6 +20,8 @@ describe('renderRequest', () => {
     expect(sent).toMatchObject({ image_urls: [img], num_images: 1, output_format: 'jpeg' })
     expect(sent.resolution).toBeUndefined() // a larger size would cost more
     expect(sent.prompt).toContain('Do not add, remove or move any furniture')
+    expect(sent.prompt).toContain('Do not add a base, plinth, ground slab')
+    expect(sent.prompt).toContain('exactly as thin as in the first image')
     expect(sent.prompt).toContain('Style: oak floor')
   })
 

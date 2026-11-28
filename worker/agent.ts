@@ -44,7 +44,7 @@ Rules for the scene:
 - After you render, call measure_scene and compare each size with what the user asked for. Fix any that are off. Then call screenshot_viewport and look at the result. If something is wrong, fix it and render again. Stop once it looks right.
 - If render_viewport returns an error, fix the code and call it again.
 
-Keep replies short. Say what you built and what you assumed.`
+Keep replies short. Say what you built and what you assumed. Write plain text only, because the chat does not show markdown: no asterisks, no headings, no tables, no bullet symbols. Use short sentences and plain lines.`
 
 const TOOLS = [
   {

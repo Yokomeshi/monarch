@@ -26,7 +26,7 @@ const MAX_PROMPT_CHARS = 1000
 export function promptFor(style: string, hasReference: boolean): string {
   return [
     'Turn the first image, a 3D visualization of a room, into a photorealistic interior photograph.',
-    'Keep the room layout, the camera angle, and the position, proportions and size of every object exactly as in the first image. Do not add, remove or move any furniture.',
+    'Keep the room layout, the camera angle, and the position, proportions and size of every object exactly as in the first image. Do not add, remove or move any furniture. Do not add a base, plinth, ground slab, backdrop or anything under or around the room. Keep every wall exactly as thin as in the first image.',
     hasReference ? 'The second image is a photo to take materials, colours and style from. Do not copy its layout.' : '',
     `Style: ${style}`,
   ]
