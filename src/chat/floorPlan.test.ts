@@ -69,6 +69,16 @@ describe('readPlan', () => {
     expect(r.plan!.every((w) => w.openings.length === 0)).toBe(true)
   })
 
+  it('finds furniture drawn as outlines, in metres on the same axes as the walls, once it has a scale', () => {
+    const outline = (x: number, y: number, w: number, h: number): [number, number, number, number][] => [[x, y, w, 2], [x, y + h - 2, w, 2], [x, y, 2, h], [x + w - 2, y, 2, h]]
+    const withTable = plan(1200, 900, [...SHELL, ...outline(700, 600, 220, 90)])
+    expect(readPlan(withTable).furniture).toBeUndefined() // no scale yet
+    const r = readPlan(withTable, { axis: 'width', metres: 10 })
+    expect(r.furniture).toEqual([{ id: 'f1', center: [2.1, 1.95], size: [2.2, 0.9] }]) // middle (810, 645) px about (600, 450)
+    expect(r.outlines).toHaveLength(1)
+    expect(readPlan(shell(), { axis: 'width', metres: 10 }).furniture).toEqual([]) // none drawn: the walls are not furniture
+  })
+
   it('finds nothing on a blank page', () => {
     const r = readPlan(plan(400, 300, []), { axis: 'width', metres: 5 })
     expect(r.walls).toEqual([])
@@ -92,6 +102,18 @@ describe('describePlan', () => {
     const json = JSON.parse(text.split('\n').at(-1)!)
     expect(json).toHaveLength(4)
     expect(json[0]).toMatchObject({ id: 1, start: expect.any(Array), thickness: expect.any(Number) })
+  })
+
+  it('lists the furniture before the walls, so the walls stay the last line', () => {
+    const table: [number, number, number, number][] = [[700, 600, 220, 2], [700, 688, 220, 2], [700, 600, 2, 90], [918, 600, 2, 90]]
+    const text = describePlan(readPlan(plan(1200, 900, [...SHELL, ...table]), { axis: 'width', metres: 10 }))
+    expect(text).toContain('1 furniture outline in green (f1, f2...)')
+    expect(text).toContain('Only build what is drawn.')
+    const lines = text.split('\n')
+    expect(JSON.parse(lines.at(-3)!)).toEqual([{ id: 'f1', center: [2.1, 1.95], size: [2.2, 0.9] }])
+    expect(lines.at(-2)).toContain('Pass the last line, the walls, to walls()')
+    expect(JSON.parse(lines.at(-1)!)).toHaveLength(4) // the four walls
+    expect(describePlan(readPlan(shell(), { axis: 'width', metres: 10 }))).not.toContain('furniture')
   })
 
   it('says what this reader cannot do when it finds no walls', () => {

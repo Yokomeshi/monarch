@@ -175,7 +175,9 @@ function room(width, depth, height) {
 /**
  * Walls from a list, as read_floor_plan returns them: [{ start: [x, z], end: [x, z], thickness, openings: [{ position, width, kind }] }].
  * Each wall runs along its centre line. An opening is a gap along it, from \`position - width / 2\` to \`position + width / 2\`;
- * kind is 'door' (from the floor, 2.1 m high) or 'window' (from 0.9 m, 1.2 m high), and sill and height can override. A floor goes under all of it, and a ceiling over it when the walls are 2.2 m or higher.
+ * kind is 'door' (from the floor, 2.1 m high, with a closed door leaf in it), 'window' (from 0.9 m, 1.2 m high, with glass and a frame)
+ * or 'opening' (like a door, but a plain gap with nothing in it); sill and height can override. Without a kind it is a door.
+ * A floor goes under all of it, and a ceiling over it when the walls are 2.2 m or higher.
  * Options: { height } in metres, 2.5 by default. A lower height, such as 1.2, cuts the walls so the inside shows from outside.
  */
 function walls(list, options) {
@@ -183,6 +185,9 @@ function walls(list, options) {
   const group = new THREE.Group()
   group.name = 'walls'
   const material = new THREE.MeshStandardMaterial({ color: 0xf2efe9 })
+  const doorMaterial = new THREE.MeshStandardMaterial({ color: 0xc9b79a, roughness: 0.7 })
+  // Glass does not hide what is behind it, and does not write depth, so it cannot hide the frame or the room beyond.
+  const glassMaterial = new THREE.MeshStandardMaterial({ color: 0xcfe6f2, transparent: true, opacity: 0.25, roughness: 0.05, depthWrite: false })
   const xs = [], zs = []
   let widest = 0
   for (const wall of list) {
@@ -194,10 +199,11 @@ function walls(list, options) {
     if (length === 0) continue
     const angle = Math.atan2(z1 - z0, x1 - x0)
     const cuts = (wall.openings || []).map((o) => {
-      const window = o.kind === 'window'
+      const kind = o.kind === 'window' || o.kind === 'opening' ? o.kind : 'door'
+      const window = kind === 'window'
       const sill = Math.min(o.sill !== undefined ? o.sill : window ? 0.9 : 0, height)
       const top = Math.min(sill + (o.height !== undefined ? o.height : window ? 1.2 : 2.1), height)
-      return { from: Math.max(0, o.position - o.width / 2), to: Math.min(length, o.position + o.width / 2), sill, top }
+      return { kind, from: Math.max(0, o.position - o.width / 2), to: Math.min(length, o.position + o.width / 2), sill, top }
     }).sort((a, b) => a.from - b.from)
     // The pieces of wall around the openings: [from, to, bottom, top] along the wall and up.
     const pieces = []
@@ -209,6 +215,27 @@ function walls(list, options) {
       at = Math.max(at, c.to)
     }
     if (at < length) pieces.push([at, length, 0, height])
+    // What fills each opening: a door leaf, or glass in a frame. A plain opening has nothing.
+    for (const c of cuts) {
+      const [gap, high] = [c.to - c.from, c.top - c.sill]
+      if (c.kind === 'opening' || gap < 0.1 || high < 0.1) continue
+      const middle = (c.from + c.to) / 2
+      const place = (mesh, along, up) => {
+        mesh.position.set(x0 + Math.cos(angle) * along, up, z0 + Math.sin(angle) * along)
+        mesh.rotation.y = -angle
+        group.add(mesh)
+        return mesh
+      }
+      if (c.kind === 'door') {
+        place(new THREE.Mesh(new THREE.BoxGeometry(gap - 0.02, high - 0.01, 0.04), doorMaterial), middle, c.sill + (high - 0.01) / 2).userData.part = 'door'
+      } else {
+        place(new THREE.Mesh(new THREE.BoxGeometry(gap, high, 0.012), glassMaterial), middle, (c.sill + c.top) / 2).userData.part = 'window'
+        // The frame: two bars up the sides and two across, each 5 cm, as thick as half the wall.
+        const bar = 0.05, depth = Math.max(thickness * 0.5, 0.04)
+        for (const side of [-1, 1]) place(new THREE.Mesh(new THREE.BoxGeometry(bar, high, depth), material), middle + side * (gap / 2 - bar / 2), (c.sill + c.top) / 2).userData.part = 'wall'
+        for (const edge of [c.sill + bar / 2, c.top - bar / 2]) place(new THREE.Mesh(new THREE.BoxGeometry(gap - 2 * bar, bar, depth), material), middle, edge).userData.part = 'wall'
+      }
+    }
     for (let [a, b, bottom, top] of pieces) {
       // The ends of a wall reach half a thickness past its centre line, so corners are filled.
       if (a === 0) a = -thickness / 2
@@ -259,7 +286,7 @@ function fit(object, sizes) {
 
 // How things look, as set by set_material, by target. They are applied again after every render, so a rebuilt scene keeps them.
 const appearance = {}
-const PARTS = { floor: 'floor', ceiling: 'ceiling', walls: 'wall' }
+const PARTS = { floor: 'floor', ceiling: 'ceiling', walls: 'wall', doors: 'door', windows: 'window' }
 
 /** The meshes a target means: a surface of room() or walls(), or everything inside the object with that name. */
 function meshesFor(target) {
@@ -275,7 +302,7 @@ function meshesFor(target) {
 /** What set_material can be pointed at now. */
 function lookTargets() {
   const names = new Set()
-  scene.traverse((o) => { if (o.isMesh && o.userData.part) names.add(o.userData.part === 'wall' ? 'walls' : o.userData.part) })
+  scene.traverse((o) => { if (o.isMesh && o.userData.part) names.add(Object.keys(PARTS).find((k) => PARTS[k] === o.userData.part)) })
   for (const o of scene.children) if (!base.includes(o) && o.name) names.add(o.name)
   return [...names]
 }

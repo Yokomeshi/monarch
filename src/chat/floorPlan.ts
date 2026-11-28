@@ -4,6 +4,7 @@
 import { detectPlan, type DetectedGap, type DetectedWall, type Raster } from '../plan/detectWalls'
 import { detectOptions } from '../plan/suggestWalls'
 import { openingGaps } from '../plan/suggestOpenings'
+import { detectOutlines, type OutlineBox } from './outlines'
 import { formatFeetInches } from './units'
 
 /** A real length on the plan: the whole plan's width (across the image) or depth (down it), outer face to outer face. */
@@ -28,9 +29,19 @@ export interface PlanWall {
   openings: PlanOpening[]
 }
 
+/** A box drawn on the plan inside the rooms, such as a bed or a table: where its middle is and how big it is, in metres, on the same axes as the walls. */
+export interface PlanFurniture {
+  id: string
+  center: [number, number]
+  /** Across the plan (x), then down it (z). */
+  size: [number, number]
+}
+
 export interface PlanReading {
   /** What was found, in image pixels, for drawing over the plan. */
   walls: DetectedWall[]
+  /** The furniture outlines, in image pixels. Only found once the scale is known. */
+  outlines: OutlineBox[]
   /** The gaps wide enough to be openings, by wall, in image pixels. */
   openings: DetectedGap[]
   /** The walls' outer size in pixels. */
@@ -39,6 +50,7 @@ export interface PlanReading {
   metresPerPx?: number
   size?: { width: number; depth: number }
   plan?: PlanWall[]
+  furniture?: PlanFurniture[]
 }
 
 /** Before the scale is known the plan is taken to be 20 m across, as the editor does. */
@@ -64,7 +76,7 @@ const mm = (metres: number) => Math.round(metres * 1000) / 1000
 export function readPlan(raster: Raster, calibration?: Calibration): PlanReading {
   const span = Math.max(raster.width, raster.height)
   const first = detectPlan(raster, detectOptions(PROVISIONAL_SPAN_M / span))
-  if (first.walls.length === 0) return { walls: [], openings: [], extentPx: { width: 0, depth: 0 } }
+  if (first.walls.length === 0) return { walls: [], outlines: [], openings: [], extentPx: { width: 0, depth: 0 } }
 
   // What counts as a wall depends on the scale (nothing under half a metre, doors up to 2.5 m wide),
   // so once a scale is known the walls are found again with it, and it is worked out again from them.
@@ -81,7 +93,7 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
     }
   }
   const extentPx = { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 }
-  const reading: PlanReading = { walls: found.walls, openings: [], extentPx }
+  const reading: PlanReading = { walls: found.walls, outlines: [], openings: [], extentPx }
   if (metresPerPx === undefined) return reading
 
   const k = metresPerPx
@@ -90,6 +102,12 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
   reading.openings = openingGaps(found.gaps, k)
   reading.metresPerPx = k
   reading.size = { width: mm(extentPx.width * k), depth: mm(extentPx.depth * k) }
+  reading.outlines = detectOutlines(raster, found.walls, k)
+  reading.furniture = reading.outlines.map((b, i) => ({
+    id: `f${i + 1}`,
+    center: at({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }),
+    size: [mm((b.x1 - b.x0) * k), mm((b.y1 - b.y0) * k)],
+  }))
   reading.plan = found.walls.map((w, i) => {
     const mine = reading.openings.filter((g) => g.wall === i)
     return {
@@ -107,7 +125,7 @@ const both = (m: number) => `${Number(m.toFixed(2))} m (${formatFeetInches(m)})`
 
 /** What the model is told about the reading. */
 export function describePlan(reading: PlanReading): string {
-  const { walls, extentPx, plan, size } = reading
+  const { walls, extentPx, plan, size, furniture = [] } = reading
   if (walls.length === 0) {
     return 'No walls were found. This reader finds solid dark straight lines on a clean plan. It misses hollow (double-line), hatched and diagonal walls. Tell the user, and ask for the room sizes to build by hand instead.'
   }
@@ -122,7 +140,13 @@ export function describePlan(reading: PlanReading): string {
   return [
     `Found ${walls.length} walls and ${openings} openings. Overall, outer face to outer face: ${both(size.width)} wide (x) by ${both(size.depth)} deep (z).`,
     'The picture shows each wall numbered in orange and each opening numbered in blue (wall.opening). Check it against the plan. In metres, x runs across the plan, z down it, and (0, 0) is its middle.',
-    'Pass this list to walls(). Decide for each opening whether it is a door or a window and add kind: "door" or "window".',
+    ...(furniture.length
+      ? [
+          `The picture also shows ${furniture.length} furniture outline${furniture.length === 1 ? '' : 's'} in green (f1, f2...): rectangles drawn inside the rooms. Each is the middle and the size (across, down) in metres. Decide what each is from its size and any label near it, give it a sensible height, stand it on the floor, and name it. Only build what is drawn.`,
+          JSON.stringify(furniture),
+        ]
+      : []),
+    'Pass the last line, the walls, to walls(). Decide for each opening whether it is a "door" (a leaf is drawn), a "window" (glass is drawn) or an "opening" (a plain gap) and add kind to it.',
     JSON.stringify(plan),
   ].join('\n')
 }

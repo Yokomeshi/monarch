@@ -83,3 +83,9 @@ Ask Claude to look from inside a room ("show me the living room from the door").
 ### Making the 3D scene look like the render
 
 After a photoreal render, ask Claude to match the 3D scene to it. It calls `compare_look` (the render and the 3D scene side by side from the same camera, one picture, free) and then `set_material` to change colours, shine and the floor (planks or tiles) toward the render. The comparison picture is shown in the chat. Only looks change: `set_material` cannot move or resize anything, because the render drifts and the 3D scene is the measured truth. Looks stay when the scene is redrawn, so later views share one look. Keep the camera where the render was taken, or the two halves will not line up.
+
+### Furniture, doors and windows from a plan
+
+`read_floor_plan` also finds furniture drawn as plain rectangles (a bed, a table, a sofa as thin outlines inside the rooms). They show in green on the picture, and Claude gets each one's middle and size in metres, then decides what it is from its size and any label, and builds it. It does not find furniture drawn as icons, curves or hatching, or furniture touching a wall.
+
+In the 3D scene, `walls()` draws a closed door leaf in a door, glass in a frame in a window, and nothing in a plain doorway (`kind: 'opening'`). The leaves and the glass can be recoloured with `set_material` on `doors` and `windows`.

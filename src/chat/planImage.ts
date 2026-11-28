@@ -45,6 +45,12 @@ export async function readFloorPlan(url: string, calibration?: Calibration): Pro
     ctx.stroke()
     label(String(i + 1), (start.x + end.x) / 2, (start.y + end.y) / 2, '#c25e00')
   })
+  reading.outlines.forEach(({ x0, y0, x1, y1 }, i) => {
+    ctx.strokeStyle = '#1a9a3a'
+    ctx.lineWidth = 3
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
+    label(`f${i + 1}`, (x0 + x1) / 2, (y0 + y1) / 2, '#1a9a3a')
+  })
   const counted = new Map<number, number>()
   for (const gap of reading.openings) {
     const wall = reading.walls[gap.wall]

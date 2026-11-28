@@ -645,3 +645,71 @@ test('gives the floor a plank texture, and compares a photoreal render with the 
   expect(planks).toBeGreaterThan(2)
   expect(errors, 'errors logged by the page').toEqual([])
 })
+
+// The same plan: the bed outline is 200 x 150 px (2 x 1.5 m) and the table 220 x 90 px (2.2 x 0.9 m).
+test('finds furniture on a plan, and builds doors with leaves, windows with glass, and plain openings', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  type Wall = { start: [number, number]; end: [number, number]; thickness: number; openings: { kind?: string }[] }
+  type Furniture = { id: string; center: [number, number]; size: [number, number] }
+  const sent: { messages: { content: unknown }[] }[] = []
+  const resultText = (call: number) => {
+    const blocks = (sent[call].messages.at(-1)!.content as { content: string | { type: string; text?: string }[] }[])[0].content
+    return typeof blocks === 'string' ? blocks : blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+  }
+  const tool = (id: string, name: string, input: object) => ({ content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' })
+  const reply = (call: number) => {
+    if (call === 0) return tool('a', 'read_floor_plan', { photo: 1, overall_width_m: 10 })
+    if (call === 1) {
+      const lines = resultText(1).split('\n')
+      const walls: Wall[] = JSON.parse(lines.at(-1)!)
+      const furniture: Furniture[] = JSON.parse(lines.at(-3)!)
+      // As the model would decide from the picture: the door is in the bottom wall, the window in the right wall, the rest are doorways.
+      for (const w of walls) {
+        const kind = w.start[1] === w.end[1] && w.start[1] > 3 ? 'door' : w.start[0] === w.end[0] && w.start[0] > 4 ? 'window' : 'opening'
+        for (const o of w.openings) o.kind = kind
+      }
+      const boxes = furniture.map((f, i) => `{ const g = new THREE.BoxGeometry(${f.size[0]}, 0.5, ${f.size[1]}); g.translate(0, 0.25, 0); const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x8a6a4a })); m.name = ${JSON.stringify(i === 0 ? 'bed' : 'table')}; m.position.set(${f.center[0]}, 0, ${f.center[1]}); scene.add(m) }`)
+      return tool('b', 'render_viewport', { code: `walls(${JSON.stringify(walls)}, { height: 2.5 })\n${boxes.join('\n')}` })
+    }
+    if (call === 2) return tool('c', 'measure_scene', {})
+    if (call === 3) return tool('d', 'set_material', { target: 'doors', color: '#8a5a2a' })
+    if (call === 4) return tool('e', 'set_material', { target: 'windows', color: '#aaccee' })
+    return { content: [{ type: 'text', text: 'Built.' }], stop_reason: 'end_turn' }
+  }
+  await page.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: reply(sent.length - 1) })
+  })
+
+  await page.goto('/chat.html')
+  await page.locator('input[type=file]').setInputFiles('e2e/fixtures/plan-openings.png')
+  await expect(page.getByAltText('Attached photo 1')).toBeVisible()
+  await page.getByLabel('Message').fill('build this plan, it is 10 m wide')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Built.')).toBeVisible({ timeout: 30_000 })
+
+  // Two furniture outlines, with the sizes drawn (within a few centimetres of JPEG blur).
+  expect(resultText(1)).toContain('2 furniture outlines in green')
+  const furniture: Furniture[] = JSON.parse(resultText(1).split('\n').at(-3)!)
+  expect(furniture.map((f) => f.id)).toEqual(['f1', 'f2'])
+  expect(furniture[0].size[0]).toBeCloseTo(2, 1)
+  expect(furniture[0].size[1]).toBeCloseTo(1.5, 1)
+  expect(furniture[1].size[0]).toBeCloseTo(2.2, 1)
+  expect(furniture[1].size[1]).toBeCloseTo(0.9, 1)
+  // The bed is in the bedroom (top left of the plan), the table in the living room (bottom right).
+  expect(furniture[0].center[0]).toBeLessThan(0)
+  expect(furniture[0].center[1]).toBeLessThan(0)
+  expect(furniture[1].center[0]).toBeGreaterThan(0)
+  expect(furniture[1].center[1]).toBeGreaterThan(0)
+
+  // The scene was built, with the furniture standing in it.
+  expect((sent[2].messages.at(-1)!.content as { content: string }[])[0].content).toBe('ok')
+  expect(resultText(3)).toMatch(/bed: 2(\.0\d)? m .* wide, 0\.5 m .* high, 1\.5\d? m /)
+  // One door leaf in the door's opening and one pane of glass in the window's. The two doorways are plain gaps with nothing in them.
+  expect(resultText(4)).toContain('Changed the doors (1 piece)')
+  expect(resultText(5)).toContain('Changed the windows (1 piece)')
+  expect(errors, 'errors logged by the page').toEqual([])
+})

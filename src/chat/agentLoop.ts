@@ -66,7 +66,7 @@ function describeScene(objects: Measured[]): string {
 /** Starts the text of a photoreal render's result, so the chat can tell it from a plain screenshot. */
 export const RENDER_CAPTION = 'Photoreal render of the current scene.'
 /** Starts the text of a floor plan reading's result, so the chat shows its picture to the user too. */
-export const PLAN_CAPTION = 'Floor plan as read: walls numbered in orange, openings in blue.'
+export const PLAN_CAPTION = 'Floor plan as read: walls numbered in orange, openings in blue, furniture in green.'
 /** Starts the text of a comparison's result, so the chat shows its picture to the user too. */
 export const COMPARE_CAPTION = 'Photoreal render on the left, the 3D scene now on the right.'
 /** Each render is billed, so a model that is never satisfied is stopped after this many for one message. */
