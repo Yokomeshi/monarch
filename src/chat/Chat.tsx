@@ -23,6 +23,9 @@ const savePassword = (password: string) => {
   }
 }
 
+const RENDER_ALT = 'Photoreal render of the scene'
+const PLAN_ALT = 'Floor plan with the walls and openings found'
+
 const TOOL_LABELS: Record<string, string> = { render_viewport: 'Drawing the viewport', screenshot_viewport: 'Checking the result', convert_length: 'Converting sizes', measure_scene: 'Measuring', render_photoreal: 'Making a photoreal picture (about 20 seconds)', read_floor_plan: 'Reading the floor plan', model_from_photo: 'Making a 3D model from your photo (1 to 2 minutes)' }
 
 /** What the chat shows for a message: what was said, and a line for each tool the model used. */
@@ -33,13 +36,16 @@ function lines(message: Message): Line[] {
     if (b.type === 'text' && b.text.trim()) return [{ kind: message.role, text: b.text }]
     // A photoreal render or a floor plan reading is shown to the user. Plain screenshots are only for the model.
     if (b.type === 'tool_result' && Array.isArray(b.content) && b.content.some((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION))) {
-      const alt = b.content.some((c) => c.type === 'text' && c.text === PLAN_CAPTION) ? 'Floor plan with the walls and openings found' : 'Photoreal render of the scene'
+      const alt = b.content.some((c) => c.type === 'text' && c.text === PLAN_CAPTION) ? PLAN_ALT : RENDER_ALT
       return b.content.flatMap((c): Line[] => (c.type === 'image' ? [{ kind: 'image', src: `data:${c.source.media_type};base64,${c.source.data}`, alt }] : []))
     }
     if (b.type === 'tool_use') return [{ kind: 'tool', text: TOOL_LABELS[b.name] ?? 'Working' }]
     return []
   })
 }
+
+/** A line of the chat, with the position among the photoreal renders if it is one. */
+type Item = Line | { kind: 'image'; src: string; alt: string; render: number }
 
 export function Chat() {
   const { iframe, viewport } = useMemo(createViewport, [])
@@ -51,6 +57,26 @@ export function Chat() {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The viewport shows the live 3D scene, or one of the photoreal renders over it.
+  const [tab, setTab] = useState<'3d' | 'photo'>('3d')
+  const [viewing, setViewing] = useState(0)
+
+  const items = useMemo(() => {
+    let renders = 0
+    return messages.flatMap(lines).map((l): Item => (l.kind === 'image' && l.alt === RENDER_ALT ? { ...l, render: renders++ } : l))
+  }, [messages])
+  const renders = useMemo(() => items.flatMap((l) => (l.kind === 'image' && 'render' in l ? [l] : [])), [items])
+
+  // A new render is shown at once. The 3D scene stays loaded underneath, so it is not lost.
+  const count = renders.length
+  const seen = useRef(0)
+  useEffect(() => {
+    if (count > seen.current) {
+      setViewing(count - 1)
+      setTab('photo')
+    }
+    seen.current = count
+  }, [count])
 
   useEffect(() => {
     const parent = stage.current
@@ -109,8 +135,12 @@ export function Chat() {
       <section className="chat-pane">
         <div className="chat-log">
           {messages.length === 0 && <p className="chat-hint">Describe a room, a layout or a change. Try: a 4 x 5 m living room with a sofa along the long wall.</p>}
-          {messages.flatMap(lines).map((l, i) =>
-            l.kind === 'image' ? (
+          {items.map((l, i) =>
+            l.kind === 'image' && 'render' in l ? (
+              <button type="button" key={i} className="chat-thumb" aria-pressed={tab === 'photo' && viewing === l.render} aria-label={`Show render ${l.render + 1} in the viewport`} onClick={() => { setViewing(l.render); setTab('photo') }}>
+                <img src={l.src} alt={l.alt} />
+              </button>
+            ) : l.kind === 'image' ? (
               <img key={i} className="chat-render" src={l.src} alt={l.alt} />
             ) : (
               <p key={i} className={`chat-line ${l.kind}`}>{l.text}</p>
@@ -164,7 +194,22 @@ export function Chat() {
           <button type="submit" disabled={busy || !text.trim()}>Send</button>
         </form>
       </section>
-      <div className="chat-stage" ref={stage} />
+      <div className="chat-stage">
+        <div className="chat-iframe" ref={stage} />
+        {count > 0 && (
+          <div className="chat-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === '3d'} onClick={() => setTab('3d')}>3D</button>
+            <button type="button" role="tab" aria-selected={tab === 'photo'} onClick={() => setTab('photo')}>Photoreal</button>
+          </div>
+        )}
+        {/* Over the 3D view, not instead of it: the 3D page must keep its size, or its screenshots would break. */}
+        {count > 0 && (
+          <div className="chat-photo" hidden={tab !== 'photo'}>
+            <img src={renders[Math.min(viewing, count - 1)].src} alt="Photoreal render, shown large" />
+            <a href={renders[Math.min(viewing, count - 1)].src} download={`monarch-render-${Math.min(viewing, count - 1) + 1}.jpg`}>Download</a>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

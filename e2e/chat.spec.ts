@@ -373,3 +373,61 @@ test('reads a floor plan into walls in metres, which the scene then builds and m
   expect(resultText(4)).toMatch(/walls: 10 m \(32 ft 9\.7 in\) wide, 1\.2 m \(3 ft 11\.2 in\) high, 7 m \(22 ft 11\.6 in\) deep/)
   expect(errors, 'errors logged by the page').toEqual([])
 })
+
+test('shows photoreal renders large in the viewport, with tabs and thumbnails to flip between them', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const sent: { messages: { content: unknown }[] }[] = []
+  const tool = (id: string, name: string, input: object) => ({ content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' })
+  const script = [
+    tool('a', 'render_viewport', { code: 'room(4, 5, 2.5)' }),
+    tool('b', 'render_photoreal', { style: 'first' }),
+    tool('c', 'render_photoreal', { style: 'second' }),
+    tool('d', 'screenshot_viewport', {}),
+    { content: [{ type: 'text', text: 'Two renders done.' }], stop_reason: 'end_turn' },
+  ]
+  await page.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: script[sent.length - 1] })
+  })
+  // Two different one-pixel pictures: red, then blue.
+  const pictures = ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4IycHAALyARlzRAvLAAAAAElFTkSuQmCC', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQk7sDAAF2ARnb6787AAAAAElFTkSuQmCC']
+  let made = 0
+  await page.route('**/render', async (route) => {
+    await route.fulfill({ json: { images: [{ url: `https://fal.test/out${++made}.png` }] } })
+  })
+  for (const [i, data] of pictures.entries()) {
+    await page.route(`https://fal.test/out${i + 1}.png`, (route) => route.fulfill({ body: Buffer.from(data, 'base64'), contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' } }))
+  }
+
+  await page.goto('/chat.html')
+  await expect(page.getByRole('tab')).toHaveCount(0) // nothing to show yet
+  await page.getByLabel('Message').fill('make two renders')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Two renders done.')).toBeVisible()
+
+  const large = page.getByAltText('Photoreal render, shown large')
+  const thumbs = page.getByRole('button', { name: /Show render \d in the viewport/ })
+  await expect(thumbs).toHaveCount(2)
+  // The newest render is shown large, in the viewport, with a way to save it.
+  await expect(page.getByRole('tab', { name: 'Photoreal' })).toHaveAttribute('aria-selected', 'true')
+  await expect(large).toBeVisible()
+  await expect(large).toHaveAttribute('src', /data:image\/png;base64,iVBORw0KGgoAAAANSUhE/)
+  await expect(page.getByRole('link', { name: 'Download' })).toHaveAttribute('href', /^data:image\/png/)
+
+  // The first thumbnail brings back the first render.
+  await thumbs.first().click()
+  await expect(large).toHaveAttribute('src', /data:image\/png;base64,iVBORw0KGgoAAAANSUhE/)
+
+  // The 3D tab shows the live scene again, and the picture is out of the way.
+  await page.getByRole('tab', { name: '3D' }).click()
+  await expect(large).toBeHidden()
+  await expect(page.locator('iframe')).toBeVisible()
+
+  // The model's screenshot, taken while the Photoreal tab was showing, was of a real scene, not an empty page.
+  const shot = (sent[4].messages.at(-1)!.content as { content: { source: { data: string } }[] }[])[0].content[0].source.data
+  expect(shot.length).toBeGreaterThan(4000)
+  expect(errors, 'errors logged by the page').toEqual([])
+})
