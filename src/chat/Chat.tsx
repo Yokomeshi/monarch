@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { photoDataUrl } from '../ai/falClient'
-import { AgentError, createToolContext, PLAN_CAPTION, RENDER_CAPTION, sendMessage, type Block, type Message } from './agentLoop'
+import { AgentError, COMPARE_CAPTION, createToolContext, PLAN_CAPTION, RENDER_CAPTION, sendMessage, type Block, type Message } from './agentLoop'
 import { createViewport } from './viewport'
 
 /** Largest side of the copy kept for reading floor plans: the size the plan reader works at. */
@@ -25,8 +25,9 @@ const savePassword = (password: string) => {
 
 const RENDER_ALT = 'Photoreal render of the scene'
 const PLAN_ALT = 'Floor plan with the walls and openings found'
+const COMPARE_ALT = 'Photoreal render beside the 3D scene'
 
-const TOOL_LABELS: Record<string, string> = { render_viewport: 'Drawing the viewport', screenshot_viewport: 'Checking the result', convert_length: 'Converting sizes', measure_scene: 'Measuring', set_camera: 'Moving the camera', render_photoreal: 'Making a photoreal picture (about 20 seconds)', read_floor_plan: 'Reading the floor plan', model_from_photo: 'Making a 3D model from your photo (1 to 2 minutes)' }
+const TOOL_LABELS: Record<string, string> = { render_viewport: 'Drawing the viewport', screenshot_viewport: 'Checking the result', convert_length: 'Converting sizes', measure_scene: 'Measuring', set_camera: 'Moving the camera', set_material: 'Changing a material', compare_look: 'Comparing the scene with the render', render_photoreal: 'Making a photoreal picture (about 20 seconds)', read_floor_plan: 'Reading the floor plan', model_from_photo: 'Making a 3D model from your photo (1 to 2 minutes)' }
 
 /** What the chat shows for a message: what was said, and a line for each tool the model used. */
 type Line = { kind: 'user' | 'assistant' | 'tool'; text: string } | { kind: 'image'; src: string; alt: string }
@@ -35,8 +36,8 @@ function lines(message: Message): Line[] {
   return message.content.flatMap((b: Block): Line[] => {
     if (b.type === 'text' && b.text.trim()) return [{ kind: message.role, text: b.text }]
     // A photoreal render or a floor plan reading is shown to the user. Plain screenshots are only for the model.
-    if (b.type === 'tool_result' && Array.isArray(b.content) && b.content.some((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION))) {
-      const alt = b.content.some((c) => c.type === 'text' && c.text === PLAN_CAPTION) ? PLAN_ALT : RENDER_ALT
+    if (b.type === 'tool_result' && Array.isArray(b.content) && b.content.some((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION || c.text === COMPARE_CAPTION))) {
+      const alt = b.content.some((c) => c.type === 'text' && c.text === PLAN_CAPTION) ? PLAN_ALT : b.content.some((c) => c.type === 'text' && c.text === COMPARE_CAPTION) ? COMPARE_ALT : RENDER_ALT
       return b.content.flatMap((c): Line[] => (c.type === 'image' ? [{ kind: 'image', src: `data:${c.source.media_type};base64,${c.source.data}`, alt }] : []))
     }
     if (b.type === 'tool_use') return [{ kind: 'tool', text: TOOL_LABELS[b.name] ?? 'Working' }]

@@ -2,8 +2,8 @@
 // sandboxed without allow-same-origin: it cannot reach the app, its storage or the password. It talks
 // to the app only through postMessage.
 //
-// App -> page: { type: 'render', id, code } | { type: 'screenshot', id } | { type: 'loadModel', id, name, glb } | { type: 'measure', id } | { type: 'camera', id, mode, position?, lookAt?, fov? }
-// Page -> app: { type: 'ready' } | { type: 'done', id, error?, size?, objects?, inside? } | { type: 'shot', id, dataUrl }
+// App -> page: { type: 'render', id, code } | { type: 'screenshot', id } | { type: 'loadModel', id, name, glb } | { type: 'measure', id } | { type: 'camera', id, mode, position?, lookAt?, fov? } | { type: 'material', id, target, look }
+// Page -> app: { type: 'ready' } | { type: 'done', id, error?, size?, objects?, inside?, changed?, targets? } | { type: 'shot', id, dataUrl }
 
 // three's package exports hide these files, so they are read by path. The ES module is used
 // because three.cjs is only a deprecated stub that requires it.
@@ -153,16 +153,19 @@ function room(width, depth, height) {
   const wall = new THREE.MeshStandardMaterial({ color: 0xf2efe9 })
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ color: 0xd9c8a9 }))
   floor.rotation.x = -Math.PI / 2
+  floor.userData.part = 'floor'
   group.add(floor)
   // Faces down, so from above (the overview) it cannot be seen, and from inside it is the ceiling.
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ color: 0xf7f5f0 }))
   ceiling.rotation.x = Math.PI / 2
   ceiling.position.y = height
+  ceiling.userData.part = 'ceiling'
   group.add(ceiling)
   for (const [w, x, z, turn] of [[width, 0, -depth / 2, 0], [width, 0, depth / 2, Math.PI], [depth, -width / 2, 0, Math.PI / 2], [depth, width / 2, 0, -Math.PI / 2]]) {
     const side = new THREE.Mesh(new THREE.PlaneGeometry(w, height), wall)
     side.position.set(x, height / 2, z)
     side.rotation.y = turn
+    side.userData.part = 'wall'
     group.add(side)
   }
   scene.add(group)
@@ -215,6 +218,7 @@ function walls(list, options) {
       const middle = (a + b) / 2
       box.position.set(x0 + Math.cos(angle) * middle, (bottom + top) / 2, z0 + Math.sin(angle) * middle)
       box.rotation.y = -angle
+      box.userData.part = 'wall'
       group.add(box)
     }
   }
@@ -223,12 +227,14 @@ function walls(list, options) {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(right - left + widest, back - front + widest), new THREE.MeshStandardMaterial({ color: 0xd9c8a9 }))
     floor.rotation.x = -Math.PI / 2
     floor.position.set((left + right) / 2, 0, (front + back) / 2)
+    floor.userData.part = 'floor'
     group.add(floor)
     // A ceiling, facing down so it cannot be seen from above, unless the walls are cut low.
     if (height >= 2.2) {
       const ceiling = new THREE.Mesh(floor.geometry.clone(), new THREE.MeshStandardMaterial({ color: 0xf7f5f0 }))
       ceiling.rotation.x = Math.PI / 2
       ceiling.position.set(floor.position.x, height, floor.position.z)
+      ceiling.userData.part = 'ceiling'
       group.add(ceiling)
     }
   }
@@ -249,6 +255,90 @@ function fit(object, sizes) {
   const k = (a) => (wanted[a] > 0 ? wanted[a] / size[a] : mean)
   object.scale.multiply(new THREE.Vector3(k('x'), k('y'), k('z')))
   return new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3())
+}
+
+// How things look, as set by set_material, by target. They are applied again after every render, so a rebuilt scene keeps them.
+const appearance = {}
+const PARTS = { floor: 'floor', ceiling: 'ceiling', walls: 'wall' }
+
+/** The meshes a target means: a surface of room() or walls(), or everything inside the object with that name. */
+function meshesFor(target) {
+  const found = []
+  if (PARTS[target]) {
+    scene.traverse((o) => { if (o.isMesh && o.userData.part === PARTS[target]) found.push(o) })
+  } else {
+    scene.traverse((o) => { if (o.name === target) o.traverse((m) => { if (m.isMesh && !found.includes(m)) found.push(m) }) })
+  }
+  return found
+}
+
+/** What set_material can be pointed at now. */
+function lookTargets() {
+  const names = new Set()
+  scene.traverse((o) => { if (o.isMesh && o.userData.part) names.add(o.userData.part === 'wall' ? 'walls' : o.userData.part) })
+  for (const o of scene.children) if (!base.includes(o) && o.name) names.add(o.name)
+  return [...names]
+}
+
+/** A tile of floor one metre square, drawn in \`color\`, as planks or as tiles. The same every time. */
+function floorTexture(kind, color, width, depth) {
+  let seed = 12345
+  const random = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296 }
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 512
+  const g = canvas.getContext('2d')
+  const base = new THREE.Color(color)
+  const shade = (k) => '#' + base.clone().multiplyScalar(k).getHexString()
+  g.fillStyle = shade(0.6) // the gaps between planks and the grout between tiles
+  g.fillRect(0, 0, 512, 512)
+  if (kind === 'planks') {
+    const rows = 6, h = 512 / rows
+    for (let r = 0; r < rows; r++) {
+      const shift = (r * 173) % 512 // joints do not line up from row to row
+      for (const x of [shift - 512, shift]) {
+        g.fillStyle = shade(0.88 + random() * 0.24)
+        g.fillRect(x + 1.5, r * h + 1.5, 509, h - 3)
+        g.strokeStyle = 'rgba(0, 0, 0, 0.07)'
+        g.lineWidth = 1
+        for (let i = 0; i < 5; i++) {
+          const y = r * h + 4 + random() * (h - 8)
+          g.beginPath(); g.moveTo(x + 2, y); g.lineTo(x + 510, y + (random() - 0.5) * 6); g.stroke()
+        }
+      }
+    }
+  } else {
+    const n = 4, size = 512 / n
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = shade(0.94 + random() * 0.12); g.fillRect(i * size + 3, j * size + 3, size - 6, size - 6) }
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 8
+  texture.repeat.set(width, depth)
+  return texture
+}
+
+/** Applies a look ({ color, roughness, metalness, texture }) to what the target means. Returns how many meshes it changed. */
+function applyLook(target, look) {
+  const meshes = meshesFor(target)
+  for (const mesh of meshes) {
+    for (const material of [].concat(mesh.material)) {
+      if (material.userData.original === undefined) material.userData.original = material.color.getHex()
+      if (target === 'floor' && (look.texture === 'planks' || look.texture === 'tiles')) {
+        const { width, height } = mesh.geometry.parameters
+        if (material.map) material.map.dispose()
+        material.map = floorTexture(look.texture, look.color || (look.texture === 'planks' ? '#b98c5a' : '#d6d2c8'), width, height)
+        material.color.set(0xffffff) // the texture carries the colour
+      } else {
+        if (material.map) { material.map.dispose(); material.map = null }
+        material.color.set(look.color !== undefined ? look.color : material.userData.original)
+      }
+      if (look.roughness !== undefined) material.roughness = look.roughness
+      if (look.metalness !== undefined) material.metalness = look.metalness
+      material.needsUpdate = true
+    }
+  }
+  return meshes.length
 }
 
 /** Every named object in the scene, with its size and where it is, in metres. */
@@ -325,6 +415,7 @@ function render(code) {
   target.set(0, 1, 0); yaw = 0.7; pitch = 0.5; distance = 9
   defaults()
   new Function('THREE', 'scene', 'camera', 'renderer', 'models', 'room', 'fit', 'atmosphere', 'walls', code)(THREE, scene, camera, renderer, models, room, fit, atmosphere, walls)
+  for (const [target, look] of Object.entries(appearance)) applyLook(target, look) // the looks set so far survive a rebuilt scene
   frame()
 }
 
@@ -348,6 +439,14 @@ addEventListener('message', (e) => {
       (size) => parent.postMessage({ type: 'done', id, size }, '*'),
       (err) => parent.postMessage({ type: 'done', id, error: String((err && err.message) || err).slice(0, 500) }, '*'),
     )
+  } else if (type === 'material') {
+    const target = String(e.data.target)
+    if (meshesFor(target).length === 0) {
+      parent.postMessage({ type: 'done', id, changed: 0, targets: lookTargets() }, '*')
+    } else {
+      appearance[target] = Object.assign(appearance[target] || {}, e.data.look)
+      parent.postMessage({ type: 'done', id, changed: applyLook(target, appearance[target]), targets: lookTargets() }, '*')
+    }
   } else if (type === 'camera') {
     if (e.data.mode === 'overview') setOverview()
     else setEye(e.data.position, e.data.lookAt, e.data.fov)

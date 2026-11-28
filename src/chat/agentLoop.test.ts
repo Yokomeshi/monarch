@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentError, createToolContext, PLAN_CAPTION, RENDER_CAPTION, sendMessage, withLatestScreenshotOnly, type Block, type Message } from './agentLoop'
+import { AgentError, COMPARE_CAPTION, createToolContext, PLAN_CAPTION, RENDER_CAPTION, sendMessage, withLatestScreenshotOnly, type Block, type Message } from './agentLoop'
 import type { Viewport } from './viewport'
 
 const reply = (content: Block[], stop_reason: string) => new Response(JSON.stringify({ content, stop_reason }))
@@ -9,10 +9,13 @@ const viewport = (over: Partial<Viewport> = {}): Viewport => ({
   screenshot: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
   measure: vi.fn(async () => []),
   setCamera: vi.fn(async () => ({ inside: true })),
+  setMaterial: vi.fn(async () => ({ changed: 1, targets: ['floor', 'walls', 'sofa'] })),
   addModel: vi.fn(async () => [0.6, 0.85, 0.5] as [number, number, number]),
   ...over,
 })
 
+vi.mock('./compareImage', () => ({ sideBySide: vi.fn(async () => 'data:image/jpeg;base64,SIDEBYSIDE') }))
+import { sideBySide } from './compareImage'
 vi.mock('./planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY' })) }))
 import { readFloorPlan } from './planImage'
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/jpeg;base64,RENDER') }))
@@ -131,6 +134,75 @@ describe('sendMessage', () => {
       content: 'sofa: 1.95 m (6 ft 4.8 in) wide, 0.41 m (1 ft 4.1 in) high, 0.5 m (1 ft 7.7 in) deep. Spans x -1 m to 0.95 m, z -0.25 m to 0.25 m, y 0 m to 0.41 m.',
     })
     expect((messages[4].content as Block[])[0]).toMatchObject({ content: expect.stringContaining('Set .name') })
+  })
+
+  describe('set_material', () => {
+    const ask = (...inputs: Record<string, unknown>[]) => {
+      const calls = [...inputs.map((input, i) => reply([toolUse(`t${i}`, 'set_material', input)], 'tool_use')), reply([], 'end_turn')]
+      vi.stubGlobal('fetch', vi.fn(async () => calls.shift()!))
+    }
+    const resultOf = (messages: Message[], i: number) => (messages[i].content as Block[])[0] as Block & { type: 'tool_result' }
+
+    it('changes a look and tells the model that sizes did not change', async () => {
+      ask({ target: 'floor', color: '#B98C5A', texture: 'planks' })
+      const v = viewport()
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(v.setMaterial).toHaveBeenCalledWith({ target: 'floor', color: '#b98c5a', texture: 'planks' })
+      expect(resultOf(messages, 2).content).toContain('Changed the floor (1 piece): color #b98c5a, texture planks.')
+      expect(resultOf(messages, 2).content).toContain('Sizes and positions are unchanged.')
+    })
+
+    it('lists what exists when the target is unknown, so the model can try again', async () => {
+      ask({ target: 'couch', color: '#112233' })
+      const v = viewport({ setMaterial: vi.fn(async () => ({ changed: 0, targets: ['floor', 'walls', 'sofa'] })) })
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(resultOf(messages, 2)).toMatchObject({ is_error: true, content: 'Nothing in the scene is called "couch". You can change: floor, walls, sofa.' })
+    })
+
+    it('refuses a bad request without touching the scene, and ignores anything that is not a look', async () => {
+      ask({ target: 'floor', color: 'oak' }, { target: 'sofa', texture: 'planks' }, { target: 'sofa', color: '#112233', scale: 5 })
+      const v = viewport()
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(resultOf(messages, 2)).toMatchObject({ is_error: true, content: expect.stringContaining('hex colour') })
+      expect(resultOf(messages, 4)).toMatchObject({ is_error: true, content: expect.stringContaining('floor only') })
+      expect(v.setMaterial).toHaveBeenCalledTimes(1)
+      expect(v.setMaterial).toHaveBeenCalledWith({ target: 'sofa', color: '#112233' }) // the scale never gets through
+    })
+  })
+
+  describe('compare_look', () => {
+    const ask = (...names: string[]) => {
+      const calls = [...names.map((name, i) => reply([toolUse(`t${i}`, name)], 'tool_use')), reply([], 'end_turn')]
+      vi.stubGlobal('fetch', vi.fn(async () => calls.shift()!))
+    }
+    const resultOf = (messages: Message[], i: number) => (messages[i].content as Block[])[0] as Block & { type: 'tool_result' }
+
+    it('has nothing to compare until a photoreal render has been made', async () => {
+      vi.mocked(sideBySide).mockClear()
+      ask('compare_look')
+      const { messages } = await sendMessage([], 'x', createToolContext(viewport()))
+      expect(resultOf(messages, 2).content).toBe('There is no photoreal render yet. Call render_photoreal first.')
+      expect(sideBySide).not.toHaveBeenCalled()
+    })
+
+    it('puts the newest render beside a fresh screenshot of the scene, in one picture, for free', async () => {
+      vi.mocked(sideBySide).mockClear()
+      vi.mocked(renderPhotoreal).mockClear()
+      const calls = [
+        reply([toolUse('r', 'render_photoreal', { style: 'oak floor' })], 'tool_use'),
+        reply([toolUse('c', 'compare_look')], 'tool_use'),
+        reply([], 'end_turn'),
+      ]
+      vi.stubGlobal('fetch', vi.fn(async () => calls.shift()!))
+      const v = viewport()
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(sideBySide).toHaveBeenCalledWith('data:image/jpeg;base64,RENDER', 'data:image/jpeg;base64,AAAA')
+      expect(renderPhotoreal).toHaveBeenCalledTimes(1) // comparing does not call fal again
+      const content = resultOf(messages, 4).content as Block[]
+      expect(content[0]).toEqual({ type: 'text', text: COMPARE_CAPTION })
+      expect(content[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'SIDEBYSIDE' } })
+      expect(content[2]).toMatchObject({ text: expect.stringContaining('Sizes and positions stay as measured') })
+    })
   })
 
   describe('set_camera', () => {

@@ -79,3 +79,7 @@ It works on clean plans with solid, dark, straight walls. It misses hollow (doub
 ### Looking around inside a room
 
 Ask Claude to look from inside a room ("show me the living room from the door"). It puts the camera at eye level (1.6 m) with `set_camera`, without rebuilding the scene, and a photoreal render then shows exactly what that camera sees. Drag in the viewport to look around from where the camera stands, scroll to zoom, and double-click to go back to the view of the whole scene.
+
+### Making the 3D scene look like the render
+
+After a photoreal render, ask Claude to match the 3D scene to it. It calls `compare_look` (the render and the 3D scene side by side from the same camera, one picture, free) and then `set_material` to change colours, shine and the floor (planks or tiles) toward the render. The comparison picture is shown in the chat. Only looks change: `set_material` cannot move or resize anything, because the render drifts and the 3D scene is the measured truth. Looks stay when the scene is redrawn, so later views share one look. Keep the camera where the render was taken, or the two halves will not line up.
