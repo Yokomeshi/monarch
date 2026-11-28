@@ -41,6 +41,7 @@ Rules for the scene:
 - Replace the whole scene each time. Each call to render_viewport starts from an empty scene.
 - When the user attaches a floor plan, call read_floor_plan with its photo number. If the plan shows a real dimension (a label or scale bar), pass the plan's overall outer width or depth as overall_width_m or overall_depth_m. If it shows none, ask the user for one. You get walls in metres and a picture with each wall numbered in orange and each opening numbered in blue. Look at the picture. Check that the walls found match the plan, and decide whether each opening is a door or a window. Then build with walls(), passing the list from the result with a kind on each opening. If walls are missing or wrong, tell the user and do not invent walls. Check the overall size with measure_scene afterwards: the group is named 'walls'.
 - set_camera puts the camera at a point (x, y, z in metres) looking at another point, without rebuilding the scene. For a view from inside a room, stand about 1.6 m up (a person's eye height), inside the room, with a field of view of 65 to 75 degrees. Build the walls at full height first: walls cut at 1.2 m do not hide the outside when seen from inside. The camera stays where you put it when you render again. Call set_camera with mode 'overview' to go back to the view of the whole scene. The user can look around by dragging, and double-click returns to the overview. When the user wants a realistic view of a room, set the camera first and then call render_photoreal: the picture shows what the camera sees. The result says if the camera is outside the room.
+- After a photoreal render, you can make the 3D scene look like it, so every later view shares one look. Call compare_look to see the render and the 3D scene side by side from the same camera, then call set_material to change colours, shine (roughness, metalness) and the floor texture (planks or tiles) toward the render. The targets are floor, ceiling, walls, or the name of an object. Change only looks: never change sizes or positions to match the render, because the render drifts and the 3D scene is the measured truth. Two or three rounds are enough. Looks stay when you redraw the scene. Do not call render_photoreal again just to compare.
 - Only when the user asks for a realistic picture, call render_photoreal after the scene is right and measured. It turns a screenshot of the viewport into a photograph with fal, costs $0.08, and shows the result to the user. Put the look in the style argument (materials, colours, light, time of day). Describe the same time of day and light you set with atmosphere, so the picture matches the viewport. Do not describe layout changes in it: the layout is kept exactly as drawn, so fix the layout in the scene first. If the user attached a photo of a space or a style to match, pass its number as the photo argument. Look at the result and tell the user if it drifted from the scene.
 - After you render, call measure_scene and compare each size with what the user asked for. Fix any that are off. Then call screenshot_viewport and look at the result. If something is wrong, fix it and render again. Stop once it looks right.
 - If render_viewport returns an error, fix the code and call it again.
@@ -127,6 +128,28 @@ const TOOLS = [
       },
       required: ['style'],
     },
+  },
+  {
+    name: 'set_material',
+    description:
+      'Changes how a part of the scene looks, without touching sizes or positions: colour, roughness, metalness, and for the floor a texture (planks or tiles). The target is floor, ceiling, walls, or the .name of an object. The change stays when the scene is redrawn. Use it to make the 3D scene look like a photoreal render.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: 'floor, ceiling, walls, or the .name of an object in the scene, such as "sofa".' },
+        color: { type: 'string', description: 'A hex colour like "#b98c5a". With a texture, the colour the texture is made in.' },
+        roughness: { type: 'number', description: '0 (mirror) to 1 (chalk).' },
+        metalness: { type: 'number', description: '0 (wood, paint, fabric) to 1 (metal).' },
+        texture: { type: 'string', enum: ['planks', 'tiles', 'none'], description: 'Floor only. planks is a wood floor, tiles is a tiled floor, none is a plain colour.' },
+      },
+      required: ['target'],
+    },
+  },
+  {
+    name: 'compare_look',
+    description:
+      'Shows the newest photoreal render and the 3D scene as it is now, side by side from the same camera, in one picture. Use it after render_photoreal to see what looks different, then change materials with set_material. Free: it does not call fal.',
+    input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'screenshot_viewport',

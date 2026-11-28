@@ -5,6 +5,8 @@
 import { modelFromPhoto } from '../ai/falClient'
 import { renderPhotoreal } from '../ai/renderClient'
 import { describeCamera, parseCamera } from './camera'
+import { sideBySide } from './compareImage'
+import { describeMaterial, parseMaterial, unknownTarget } from './material'
 import { readFloorPlan } from './planImage'
 import { describeLength, formatFeetInches } from './units'
 import type { Measured, Viewport } from './viewport'
@@ -65,6 +67,8 @@ function describeScene(objects: Measured[]): string {
 export const RENDER_CAPTION = 'Photoreal render of the current scene.'
 /** Starts the text of a floor plan reading's result, so the chat shows its picture to the user too. */
 export const PLAN_CAPTION = 'Floor plan as read: walls numbered in orange, openings in blue.'
+/** Starts the text of a comparison's result, so the chat shows its picture to the user too. */
+export const COMPARE_CAPTION = 'Photoreal render on the left, the 3D scene now on the right.'
 /** Each render is billed, so a model that is never satisfied is stopped after this many for one message. */
 const MAX_RENDERS_PER_MESSAGE = 2
 
@@ -80,6 +84,8 @@ export interface ToolContext {
   made: Map<number, string>
   /** Photoreal renders made for the message being answered. */
   renders: number
+  /** The newest photoreal render, as a data: URL, for compare_look. */
+  lastRender?: string
 }
 
 export const createToolContext = (viewport: Viewport, password = ''): ToolContext => ({ viewport, password, photos: [], plans: [], made: new Map(), renders: 0 })
@@ -113,6 +119,7 @@ async function renderPhotorealTool(input: Record<string, unknown>, ctx: ToolCont
   // A larger picture than the usual screenshot, since fal works from it.
   const scene = await ctx.viewport.screenshot(1024)
   const result = await renderPhotoreal(photo ? [scene, photo] : [scene], style, ctx.password)
+  ctx.lastRender = result
   const media = /^data:(image\/[a-z]+);/.exec(result)?.[1] ?? 'image/jpeg'
   return [
     { type: 'text', text: RENDER_CAPTION },
@@ -136,6 +143,19 @@ async function floorPlanTool(input: Record<string, unknown>, ctx: ToolContext): 
   ]
 }
 
+async function compareLookTool(ctx: ToolContext): Promise<Block[] | string> {
+  if (!ctx.lastRender) return 'There is no photoreal render yet. Call render_photoreal first.'
+  const picture = await sideBySide(ctx.lastRender, await ctx.viewport.screenshot(768))
+  return [
+    { type: 'text', text: COMPARE_CAPTION },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: picture.split(',')[1] ?? '' } },
+    {
+      type: 'text',
+      text: 'Left: the photoreal render. Right: the 3D scene as it is now, from the camera as it is now (if the camera has moved since the render, the two will not line up). Use set_material to bring the right side closer to the left: colours, shine, the floor. Change only looks. Sizes and positions stay as measured, because the render drifts and the 3D scene is the truth.',
+    },
+  ]
+}
+
 async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<Pick<Block & { type: 'tool_result' }, 'content' | 'is_error'>> {
   try {
     if (name === 'render_viewport') {
@@ -152,6 +172,14 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: ToolCo
     }
     if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx) }
     if (name === 'render_photoreal') return { content: await renderPhotorealTool(input, ctx) }
+    if (name === 'compare_look') return { content: await compareLookTool(ctx) }
+    if (name === 'set_material') {
+      const request = parseMaterial(input)
+      if (typeof request === 'string') throw new Error(request)
+      const result = await ctx.viewport.setMaterial(request)
+      if (result.changed === 0) throw new Error(unknownTarget(request.target, result.targets))
+      return { content: describeMaterial(request, result) }
+    }
     if (name === 'set_camera') {
       const request = parseCamera(input)
       if (typeof request === 'string') throw new Error(request)

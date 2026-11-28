@@ -2,6 +2,7 @@
 
 import type { CameraRequest, CameraResult } from './camera'
 import { viewportDocument } from './harness'
+import type { MaterialRequest, MaterialResult } from './material'
 
 /** A named object in the scene: its size, and its lowest and highest corner, all in metres as [x, y, z]. */
 export interface Measured {
@@ -19,6 +20,8 @@ export interface Viewport {
   screenshot(side?: number): Promise<string>
   /** Puts the camera at a point looking at another, or back to the overview of the whole scene. */
   setCamera(request: CameraRequest): Promise<CameraResult>
+  /** Changes how a part or a named object looks (colour, shine, floor texture), and keeps it that way when the scene is redrawn. */
+  setMaterial(request: MaterialRequest): Promise<MaterialResult>
   /** Every named object in the scene, measured. */
   measure(): Promise<Measured[]>
   /** Keeps a GLB model under `name` for scene code to clone. Answers with its size in metres: [x, y, z]. */
@@ -78,6 +81,11 @@ export function createViewport(): { iframe: HTMLIFrameElement; viewport: Viewpor
       async setCamera(request) {
         const answer = await ask({ type: 'camera', ...request })
         return { inside: typeof answer.inside === 'boolean' ? answer.inside : null }
+      },
+      async setMaterial({ target, ...look }) {
+        // Only what was given: a missing key must not overwrite what is already set.
+        const answer = await ask({ type: 'material', target, look: Object.fromEntries(Object.entries(look).filter(([, v]) => v !== undefined)) })
+        return { changed: Number(answer.changed) || 0, targets: (answer.targets as string[]) ?? [] }
       },
       async measure() {
         return (await ask({ type: 'measure' })).objects as Measured[]

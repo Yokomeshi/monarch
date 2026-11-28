@@ -512,3 +512,136 @@ test('puts the camera inside a room at eye level, lets the user look around, and
   expect(Math.abs((await redShare(9)) - overview)).toBeLessThan(0.01)
   expect(errors, 'errors logged by the page').toEqual([])
 })
+
+test('changes how things look without touching sizes, and keeps the look when the scene is redrawn', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const code = `
+    room(4, 5, 2.5)
+    const shape = new THREE.BoxGeometry(1, 1, 1)
+    shape.translate(0, 0.5, 0)
+    const sofa = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({ color: 0x6b7f99 }))
+    sofa.name = 'sofa'
+    fit(sofa, { x: 1.95, y: 0.41, z: 0.5 })
+    sofa.position.set(0, 0, -2)
+    scene.add(sofa)`
+  const tool = (id: string, name: string, input: object) => ({ content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' })
+  const sent: { messages: { content: unknown }[] }[] = []
+  const script = [
+    tool('a', 'render_viewport', { code }),
+    tool('b', 'set_material', { target: 'floor', color: '#2a8f2a' }),
+    tool('c', 'screenshot_viewport', {}),
+    tool('d', 'render_viewport', { code }), // the scene is rebuilt from scratch
+    tool('e', 'screenshot_viewport', {}),
+    tool('f', 'set_material', { target: 'couch', color: '#112233' }), // there is no couch
+    tool('g', 'measure_scene', {}),
+    { content: [{ type: 'text', text: 'Looks changed.' }], stop_reason: 'end_turn' },
+  ]
+  await page.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: script[sent.length - 1] })
+  })
+  const content = (call: number) => (sent[call].messages.at(-1)!.content as { content: string | { source: { data: string } }[]; is_error?: boolean }[])[0]
+  const greenShare = (call: number) =>
+    page.evaluate(async (b64) => {
+      const img = new Image()
+      img.src = `data:image/jpeg;base64,${b64}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = c.height = 64
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0, 64, 64)
+      const px = g.getImageData(0, 0, 64, 64).data
+      let n = 0
+      for (let i = 0; i < px.length; i += 4) if (px[i + 1] > 60 && px[i + 1] > 1.3 * px[i] && px[i + 1] > 1.3 * px[i + 2]) n++
+      return n / 4096
+    }, (content(call).content as { source: { data: string } }[])[0].source.data)
+
+  await page.goto('/chat.html')
+  await page.getByLabel('Message').fill('make the floor green')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Looks changed.')).toBeVisible()
+
+  expect(content(2).content).toContain('Changed the floor (1 piece): color #2a8f2a.')
+  const before = await greenShare(3)
+  expect(before, 'the floor is green').toBeGreaterThan(0.05)
+  // The scene was rebuilt from the same code, which makes a tan floor, and the look was applied again.
+  expect(Math.abs((await greenShare(5)) - before)).toBeLessThan(0.02)
+  // An unknown target lists what exists.
+  expect(content(6)).toMatchObject({ is_error: true })
+  expect(content(6).content).toContain('Nothing in the scene is called "couch". You can change: ')
+  for (const name of ['floor', 'ceiling', 'walls', 'sofa']) expect(content(6).content).toContain(name)
+  // Sizes did not move.
+  expect(content(7).content).toContain('sofa: 1.95 m (6 ft 4.8 in) wide, 0.41 m (1 ft 4.1 in) high, 0.5 m (1 ft 7.7 in) deep.')
+  expect(errors, 'errors logged by the page').toEqual([])
+})
+
+test('gives the floor a plank texture, and compares a photoreal render with the scene in one picture', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const tool = (id: string, name: string, input: object) => ({ content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' })
+  const text = (t: string) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn' })
+  const sent: { messages: { content: unknown }[] }[] = []
+  const script = [
+    tool('a', 'render_viewport', { code: 'room(4, 5, 2.5)' }),
+    tool('b', 'render_photoreal', { style: 'oak floor' }),
+    tool('c', 'compare_look', {}),
+    tool('d', 'set_camera', { position: [0, 2.2, 0.5], look_at: [0, 0, 0.3], fov: 70 }), // looking down at the floor
+    text('Compared.'),
+    tool('e', 'set_material', { target: 'floor', color: '#b98c5a' }),
+    tool('f', 'screenshot_viewport', {}),
+    tool('g', 'set_material', { target: 'floor', texture: 'planks' }), // the colour set above is kept
+    tool('h', 'screenshot_viewport', {}),
+    text('Planks done.'),
+  ]
+  await page.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: script[sent.length - 1] })
+  })
+  await page.route('**/render', (route) => route.fulfill({ json: { images: [{ url: 'https://fal.test/oak.png' }] } }))
+  await page.route('https://fal.test/oak.png', (route) => route.fulfill({ body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPYNy0FAAPOAbl9dZOCAAAAAElFTkSuQmCC', 'base64'), contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' } }))
+  const blocks = (call: number) => (sent[call].messages.at(-1)!.content as { content: string | { type: string; text?: string; source?: { data: string } }[] }[])[0].content as { type: string; text?: string; source?: { data: string } }[]
+  // How much fine detail the picture has: the average change between neighbouring pixels. Small for a smooth
+  // plain floor (walls and light change slowly), large for planks, whose gaps and shades change every few pixels.
+  const detail = (call: number) =>
+    page.evaluate(async (b64) => {
+      const img = new Image()
+      img.src = `data:image/jpeg;base64,${b64}`
+      await img.decode()
+      const n = 192
+      const c = document.createElement('canvas')
+      c.width = c.height = n
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0, n, n)
+      const px = g.getImageData(0, 0, n, n).data
+      const at = (x: number, y: number) => px[(y * n + x) * 4] + px[(y * n + x) * 4 + 1] + px[(y * n + x) * 4 + 2]
+      let sum = 0
+      for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) sum += Math.abs(at(x + 1, y) - at(x, y)) + Math.abs(at(x, y + 1) - at(x, y))
+      return sum / (n * n * 3)
+    }, (blocks(call)[0] as unknown as { source: { data: string } }).source.data)
+
+  await page.goto('/chat.html')
+  await page.getByLabel('Message').fill('make it photoreal and compare')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Compared.')).toBeVisible()
+
+  // One picture, with the render and the scene side by side, for the model and for the user.
+  const compare = blocks(3)
+  expect(compare.map((b) => b.type)).toEqual(['text', 'image', 'text'])
+  expect(compare[0].text).toBe('Photoreal render on the left, the 3D scene now on the right.')
+  expect(compare[1].source!.data.length).toBeGreaterThan(3000)
+  await expect(page.getByAltText('Photoreal render beside the 3D scene')).toBeVisible()
+  expect(compare[2].text).toContain('Sizes and positions stay as measured')
+
+  await page.getByLabel('Message').fill('now the floor')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Planks done.')).toBeVisible()
+  const [plain, planks] = [await detail(7), await detail(9)]
+  expect(planks, 'planks are patterned, a plain colour is not').toBeGreaterThan(plain * 3)
+  expect(planks).toBeGreaterThan(2)
+  expect(errors, 'errors logged by the page').toEqual([])
+})
