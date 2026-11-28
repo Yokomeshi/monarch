@@ -75,3 +75,7 @@ Two things in the chat cost money on your fal account, using the same `FAL_KEY` 
 Attach a floor plan image and say how big it is ("it is 10 m wide"). Claude calls `read_floor_plan`, which finds the walls and the gaps in them (doors, windows, plain openings) with the same detection as the editor's **Detect walls**, then builds them in 3D. You see the plan with each wall numbered in orange and each opening in blue, so you can check what was found.
 
 It works on clean plans with solid, dark, straight walls. It misses hollow (double-line), hatched and diagonal walls, and says so when it finds none. It needs one real length, the whole plan's outer width or depth, to give sizes. Claude decides from the picture whether each opening is a door or a window, so check those.
+
+### Looking around inside a room
+
+Ask Claude to look from inside a room ("show me the living room from the door"). It puts the camera at eye level (1.6 m) with `set_camera`, without rebuilding the scene, and a photoreal render then shows exactly what that camera sees. Drag in the viewport to look around from where the camera stands, scroll to zoom, and double-click to go back to the view of the whole scene.

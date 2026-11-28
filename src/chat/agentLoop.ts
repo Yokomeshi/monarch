@@ -4,6 +4,7 @@
 
 import { modelFromPhoto } from '../ai/falClient'
 import { renderPhotoreal } from '../ai/renderClient'
+import { describeCamera, parseCamera } from './camera'
 import { readFloorPlan } from './planImage'
 import { describeLength, formatFeetInches } from './units'
 import type { Measured, Viewport } from './viewport'
@@ -151,6 +152,11 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: ToolCo
     }
     if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx) }
     if (name === 'render_photoreal') return { content: await renderPhotorealTool(input, ctx) }
+    if (name === 'set_camera') {
+      const request = parseCamera(input)
+      if (typeof request === 'string') throw new Error(request)
+      return { content: describeCamera(request, await ctx.viewport.setCamera(request)) }
+    }
     if (name === 'measure_scene') return { content: describeScene(await ctx.viewport.measure()) }
     if (name === 'model_from_photo') return { content: await modelFromPhotoTool(input, ctx) }
     return { content: `Unknown tool: ${name}`, is_error: true }

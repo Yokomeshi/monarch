@@ -26,7 +26,7 @@ const savePassword = (password: string) => {
 const RENDER_ALT = 'Photoreal render of the scene'
 const PLAN_ALT = 'Floor plan with the walls and openings found'
 
-const TOOL_LABELS: Record<string, string> = { render_viewport: 'Drawing the viewport', screenshot_viewport: 'Checking the result', convert_length: 'Converting sizes', measure_scene: 'Measuring', render_photoreal: 'Making a photoreal picture (about 20 seconds)', read_floor_plan: 'Reading the floor plan', model_from_photo: 'Making a 3D model from your photo (1 to 2 minutes)' }
+const TOOL_LABELS: Record<string, string> = { render_viewport: 'Drawing the viewport', screenshot_viewport: 'Checking the result', convert_length: 'Converting sizes', measure_scene: 'Measuring', set_camera: 'Moving the camera', render_photoreal: 'Making a photoreal picture (about 20 seconds)', read_floor_plan: 'Reading the floor plan', model_from_photo: 'Making a 3D model from your photo (1 to 2 minutes)' }
 
 /** What the chat shows for a message: what was said, and a line for each tool the model used. */
 type Line = { kind: 'user' | 'assistant' | 'tool'; text: string } | { kind: 'image'; src: string; alt: string }

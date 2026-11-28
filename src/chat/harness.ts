@@ -2,8 +2,8 @@
 // sandboxed without allow-same-origin: it cannot reach the app, its storage or the password. It talks
 // to the app only through postMessage.
 //
-// App -> page: { type: 'render', id, code } | { type: 'screenshot', id } | { type: 'loadModel', id, name, glb } | { type: 'measure', id }
-// Page -> app: { type: 'ready' } | { type: 'done', id, error?, size?, objects? } | { type: 'shot', id, dataUrl }
+// App -> page: { type: 'render', id, code } | { type: 'screenshot', id } | { type: 'loadModel', id, name, glb } | { type: 'measure', id } | { type: 'camera', id, mode, position?, lookAt?, fov? }
+// Page -> app: { type: 'ready' } | { type: 'done', id, error?, size?, objects?, inside? } | { type: 'shot', id, dataUrl }
 
 // three's package exports hide these files, so they are read by path. The ES module is used
 // because three.cjs is only a deprecated stub that requires it.
@@ -47,6 +47,33 @@ function placeCamera() {
   )
   camera.lookAt(target)
 }
+
+// A camera the model has placed: it stands at a point and looks around from there. null means the orbit view above.
+let eye = null
+function placeEye() {
+  const d = new THREE.Vector3(Math.sin(eye.yaw) * Math.cos(eye.pitch), Math.sin(eye.pitch), Math.cos(eye.yaw) * Math.cos(eye.pitch))
+  camera.position.copy(eye.position)
+  camera.lookAt(eye.position.clone().add(d))
+}
+function setOverview() {
+  eye = null
+  camera.fov = 50
+  camera.updateProjectionMatrix()
+}
+function setEye(position, lookAt, fov) {
+  const from = new THREE.Vector3(...position), d = new THREE.Vector3(...lookAt).sub(from)
+  eye = { position: from, yaw: Math.atan2(d.x, d.z), pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)) }
+  camera.fov = fov
+  camera.updateProjectionMatrix()
+}
+/** Whether the point is within the room's or walls' floor area. null when the scene has neither. */
+function insideRoom(p) {
+  const box = new THREE.Box3()
+  for (const o of scene.children) if (o.name === 'room' || o.name === 'walls') box.expandByObject(o)
+  if (box.isEmpty()) return null
+  return p.x > box.min.x && p.x < box.max.x && p.z > box.min.z && p.z < box.max.z && p.y > 0
+}
+
 let drag = null
 addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2 } })
 addEventListener('pointerup', () => { drag = null })
@@ -55,7 +82,11 @@ addEventListener('pointermove', (e) => {
   if (!drag) return
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y
   drag.x = e.clientX; drag.y = e.clientY
-  if (drag.pan) {
+  if (eye) {
+    // Look around from where the camera stands: the view follows the drag, as in a street view.
+    eye.yaw += dx * 0.004
+    eye.pitch = Math.max(-1.5, Math.min(1.5, eye.pitch + dy * 0.004))
+  } else if (drag.pan) {
     const k = distance * 0.002
     target.x -= (Math.cos(yaw) * dx) * k; target.z += (Math.sin(yaw) * dx) * k
     target.y += dy * k
@@ -64,7 +95,15 @@ addEventListener('pointermove', (e) => {
     pitch = Math.max(-0.05, Math.min(1.5, pitch + dy * 0.006))
   }
 })
-addEventListener('wheel', (e) => { distance = Math.max(0.5, Math.min(80, distance * Math.exp(e.deltaY * 0.001))) }, { passive: true })
+addEventListener('wheel', (e) => {
+  if (eye) {
+    camera.fov = Math.max(20, Math.min(110, camera.fov * Math.exp(e.deltaY * 0.001)))
+    camera.updateProjectionMatrix()
+  } else {
+    distance = Math.max(0.5, Math.min(80, distance * Math.exp(e.deltaY * 0.001)))
+  }
+}, { passive: true })
+addEventListener('dblclick', setOverview) // back to the view of the whole scene
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight)
@@ -74,7 +113,7 @@ function resize() {
 addEventListener('resize', resize)
 resize()
 
-function draw() { placeCamera(); renderer.render(scene, camera) }
+function draw() { if (eye) placeEye(); else placeCamera(); renderer.render(scene, camera) }
 ;(function loop() { draw(); requestAnimationFrame(loop) })()
 
 function clear() {
@@ -115,6 +154,11 @@ function room(width, depth, height) {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ color: 0xd9c8a9 }))
   floor.rotation.x = -Math.PI / 2
   group.add(floor)
+  // Faces down, so from above (the overview) it cannot be seen, and from inside it is the ceiling.
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ color: 0xf7f5f0 }))
+  ceiling.rotation.x = Math.PI / 2
+  ceiling.position.y = height
+  group.add(ceiling)
   for (const [w, x, z, turn] of [[width, 0, -depth / 2, 0], [width, 0, depth / 2, Math.PI], [depth, -width / 2, 0, Math.PI / 2], [depth, width / 2, 0, -Math.PI / 2]]) {
     const side = new THREE.Mesh(new THREE.PlaneGeometry(w, height), wall)
     side.position.set(x, height / 2, z)
@@ -128,7 +172,7 @@ function room(width, depth, height) {
 /**
  * Walls from a list, as read_floor_plan returns them: [{ start: [x, z], end: [x, z], thickness, openings: [{ position, width, kind }] }].
  * Each wall runs along its centre line. An opening is a gap along it, from \`position - width / 2\` to \`position + width / 2\`;
- * kind is 'door' (from the floor, 2.1 m high) or 'window' (from 0.9 m, 1.2 m high), and sill and height can override. A floor goes under all of it.
+ * kind is 'door' (from the floor, 2.1 m high) or 'window' (from 0.9 m, 1.2 m high), and sill and height can override. A floor goes under all of it, and a ceiling over it when the walls are 2.2 m or higher.
  * Options: { height } in metres, 2.5 by default. A lower height, such as 1.2, cuts the walls so the inside shows from outside.
  */
 function walls(list, options) {
@@ -180,6 +224,13 @@ function walls(list, options) {
     floor.rotation.x = -Math.PI / 2
     floor.position.set((left + right) / 2, 0, (front + back) / 2)
     group.add(floor)
+    // A ceiling, facing down so it cannot be seen from above, unless the walls are cut low.
+    if (height >= 2.2) {
+      const ceiling = new THREE.Mesh(floor.geometry.clone(), new THREE.MeshStandardMaterial({ color: 0xf7f5f0 }))
+      ceiling.rotation.x = Math.PI / 2
+      ceiling.position.set(floor.position.x, height, floor.position.z)
+      group.add(ceiling)
+    }
   }
   scene.add(group)
   return group
@@ -297,6 +348,10 @@ addEventListener('message', (e) => {
       (size) => parent.postMessage({ type: 'done', id, size }, '*'),
       (err) => parent.postMessage({ type: 'done', id, error: String((err && err.message) || err).slice(0, 500) }, '*'),
     )
+  } else if (type === 'camera') {
+    if (e.data.mode === 'overview') setOverview()
+    else setEye(e.data.position, e.data.lookAt, e.data.fov)
+    parent.postMessage({ type: 'done', id, inside: e.data.mode === 'overview' ? null : insideRoom(eye.position) }, '*')
   } else if (type === 'measure') {
     parent.postMessage({ type: 'done', id, objects: measure() }, '*')
   } else if (type === 'screenshot') {
