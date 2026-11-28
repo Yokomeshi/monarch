@@ -431,3 +431,84 @@ test('shows photoreal renders large in the viewport, with tabs and thumbnails to
   expect(shot.length).toBeGreaterThan(4000)
   expect(errors, 'errors logged by the page').toEqual([])
 })
+
+test('puts the camera inside a room at eye level, lets the user look around, and double-click returns to the overview', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const code = `
+    room(4, 5, 2.5)
+    const shape = new THREE.BoxGeometry(1, 1, 1)
+    shape.translate(0, 0.5, 0)
+    const sofa = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({ color: 0xcc2222 }))
+    sofa.name = 'sofa'
+    fit(sofa, { x: 2.6, y: 0.9, z: 0.9 })
+    sofa.position.set(0, 0, -2)
+    scene.add(sofa)`
+  const tool = (id: string, name: string, input: object) => ({ content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use' })
+  const text = (t: string) => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn' })
+  const sent: { messages: { content: unknown }[] }[] = []
+  const script = [
+    tool('a', 'render_viewport', { code }),
+    tool('b', 'screenshot_viewport', {}), // the overview
+    tool('c', 'set_camera', { position: [0, 1.6, 12], look_at: [0, 1, 0] }), // outside the room
+    tool('d', 'set_camera', { position: [0, 1.6, 2.2], look_at: [0, 0.8, -2], fov: 70 }), // inside, facing the sofa
+    tool('e', 'screenshot_viewport', {}),
+    text('Camera set.'),
+    tool('f', 'screenshot_viewport', {}), // after the user dragged to look around
+    text('Looked around.'),
+    tool('g', 'screenshot_viewport', {}), // after the user double-clicked
+    text('Back to the overview.'),
+  ]
+  await page.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: script[sent.length - 1] })
+  })
+  const result = (call: number) => (sent[call].messages.at(-1)!.content as { content: string | { source: { data: string } }[] }[])[0].content
+  // The share of the picture that is the red sofa.
+  const redShare = (call: number) =>
+    page.evaluate(async (b64) => {
+      const img = new Image()
+      img.src = `data:image/jpeg;base64,${b64}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = c.height = 64
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0, 64, 64)
+      const px = g.getImageData(0, 0, 64, 64).data
+      let red = 0
+      for (let i = 0; i < px.length; i += 4) if (px[i] > 80 && px[i] > 1.8 * px[i + 1] && px[i] > 1.8 * px[i + 2]) red++
+      return red / 4096
+    }, (result(call) as { source: { data: string } }[])[0].source.data)
+  const send = async (message: string, done: string) => {
+    await page.getByLabel('Message').fill(message)
+    await page.getByRole('button', { name: 'Send' }).click()
+    await expect(page.getByText(done)).toBeVisible()
+  }
+
+  await page.goto('/chat.html')
+  await send('stand in the room facing the sofa', 'Camera set.')
+  expect(result(3)).toContain('outside the room, so the walls will block the view')
+  expect(result(4)).toContain('It is inside the room.')
+  const overview = await redShare(2)
+  const eyeLevel = await redShare(5)
+  expect(eyeLevel).toBeGreaterThan(0.03)
+  expect(eyeLevel, 'the sofa fills much more of the picture from inside').toBeGreaterThan(overview * 2)
+
+  // Dragging looks around from where the camera stands: the sofa leaves the picture.
+  const box = (await page.locator('iframe').boundingBox())!
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 300, cy, { steps: 10 })
+  await page.mouse.up()
+  await send('what is to the side?', 'Looked around.')
+  expect(await redShare(7)).toBeLessThan(eyeLevel * 0.3)
+
+  // Double-click goes back to the view of the whole scene.
+  await page.mouse.dblclick(cx, cy)
+  await send('and now?', 'Back to the overview.')
+  expect(Math.abs((await redShare(9)) - overview)).toBeLessThan(0.01)
+  expect(errors, 'errors logged by the page').toEqual([])
+})

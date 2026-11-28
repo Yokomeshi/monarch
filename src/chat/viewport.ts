@@ -1,5 +1,6 @@
 // The app's side of the viewport iframe (see harness.ts): sends it the agent's code and asks for pictures.
 
+import type { CameraRequest, CameraResult } from './camera'
 import { viewportDocument } from './harness'
 
 /** A named object in the scene: its size, and its lowest and highest corner, all in metres as [x, y, z]. */
@@ -16,6 +17,8 @@ export interface Viewport {
   render(code: string): Promise<string>
   /** The viewport as it looks now: a JPEG as a data: URL, at most `side` px on its longest side (768 by default). */
   screenshot(side?: number): Promise<string>
+  /** Puts the camera at a point looking at another, or back to the overview of the whole scene. */
+  setCamera(request: CameraRequest): Promise<CameraResult>
   /** Every named object in the scene, measured. */
   measure(): Promise<Measured[]>
   /** Keeps a GLB model under `name` for scene code to clone. Answers with its size in metres: [x, y, z]. */
@@ -71,6 +74,10 @@ export function createViewport(): { iframe: HTMLIFrameElement; viewport: Viewpor
       },
       async screenshot(side) {
         return String((await ask({ type: 'screenshot', side })).dataUrl)
+      },
+      async setCamera(request) {
+        const answer = await ask({ type: 'camera', ...request })
+        return { inside: typeof answer.inside === 'boolean' ? answer.inside : null }
       },
       async measure() {
         return (await ask({ type: 'measure' })).objects as Measured[]

@@ -40,6 +40,7 @@ Rules for the scene:
 - The user may attach photos, numbered Photo 1, Photo 2 and so on. To turn the object in a photo into a 3D model, call model_from_photo once for it. It takes a minute or two and costs money, so never call it again for the same photo. Then clone the model in your scene code with models.<name>.clone(). Check its real size in the result and scale it to the dimensions the user gave, if they gave any.
 - Replace the whole scene each time. Each call to render_viewport starts from an empty scene.
 - When the user attaches a floor plan, call read_floor_plan with its photo number. If the plan shows a real dimension (a label or scale bar), pass the plan's overall outer width or depth as overall_width_m or overall_depth_m. If it shows none, ask the user for one. You get walls in metres and a picture with each wall numbered in orange and each opening numbered in blue. Look at the picture. Check that the walls found match the plan, and decide whether each opening is a door or a window. Then build with walls(), passing the list from the result with a kind on each opening. If walls are missing or wrong, tell the user and do not invent walls. Check the overall size with measure_scene afterwards: the group is named 'walls'.
+- set_camera puts the camera at a point (x, y, z in metres) looking at another point, without rebuilding the scene. For a view from inside a room, stand about 1.6 m up (a person's eye height), inside the room, with a field of view of 65 to 75 degrees. Build the walls at full height first: walls cut at 1.2 m do not hide the outside when seen from inside. The camera stays where you put it when you render again. Call set_camera with mode 'overview' to go back to the view of the whole scene. The user can look around by dragging, and double-click returns to the overview. When the user wants a realistic view of a room, set the camera first and then call render_photoreal: the picture shows what the camera sees. The result says if the camera is outside the room.
 - Only when the user asks for a realistic picture, call render_photoreal after the scene is right and measured. It turns a screenshot of the viewport into a photograph with fal, costs $0.08, and shows the result to the user. Put the look in the style argument (materials, colours, light, time of day). Describe the same time of day and light you set with atmosphere, so the picture matches the viewport. Do not describe layout changes in it: the layout is kept exactly as drawn, so fix the layout in the scene first. If the user attached a photo of a space or a style to match, pass its number as the photo argument. Look at the result and tell the user if it drifted from the scene.
 - After you render, call measure_scene and compare each size with what the user asked for. Fix any that are off. Then call screenshot_viewport and look at the result. If something is wrong, fix it and render again. Stop once it looks right.
 - If render_viewport returns an error, fix the code and call it again.
@@ -99,6 +100,20 @@ const TOOLS = [
     description:
       'Measures every named object in the viewport: width, height and depth in metres and in feet and inches, and where it sits. Use it to check that sizes match what the user asked for.',
     input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_camera',
+    description:
+      'Puts the viewport camera at a point looking at another point, in metres, or back to the overview of the whole scene. The scene is not rebuilt. Use it for views from inside a room (eye height 1.6 m) before render_photoreal.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        position: { type: 'array', items: { type: 'number' }, description: 'Where the camera stands: [x, y, z] in metres. y is up, so 1.6 is a standing eye height.' },
+        look_at: { type: 'array', items: { type: 'number' }, description: 'The point it looks at: [x, y, z] in metres.' },
+        fov: { type: 'number', description: 'Field of view in degrees, 20 to 110. 65 by default; use 65 to 75 for rooms.' },
+        mode: { type: 'string', enum: ['overview'], description: 'Pass overview, with nothing else, to go back to the view of the whole scene.' },
+      },
+    },
   },
   {
     name: 'render_photoreal',

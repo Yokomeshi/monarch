@@ -8,6 +8,7 @@ const viewport = (over: Partial<Viewport> = {}): Viewport => ({
   render: vi.fn(async () => 'ok'),
   screenshot: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
   measure: vi.fn(async () => []),
+  setCamera: vi.fn(async () => ({ inside: true })),
   addModel: vi.fn(async () => [0.6, 0.85, 0.5] as [number, number, number]),
   ...over,
 })
@@ -130,6 +131,45 @@ describe('sendMessage', () => {
       content: 'sofa: 1.95 m (6 ft 4.8 in) wide, 0.41 m (1 ft 4.1 in) high, 0.5 m (1 ft 7.7 in) deep. Spans x -1 m to 0.95 m, z -0.25 m to 0.25 m, y 0 m to 0.41 m.',
     })
     expect((messages[4].content as Block[])[0]).toMatchObject({ content: expect.stringContaining('Set .name') })
+  })
+
+  describe('set_camera', () => {
+    const ask = (...inputs: Record<string, unknown>[]) => {
+      const calls = [...inputs.map((input, i) => reply([toolUse(`t${i}`, 'set_camera', input)], 'tool_use')), reply([], 'end_turn')]
+      vi.stubGlobal('fetch', vi.fn(async () => calls.shift()!))
+    }
+    const resultOf = (messages: Message[], i: number) => (messages[i].content as Block[])[0] as Block & { type: 'tool_result' }
+
+    it('moves the camera and tells the model where it is and whether that is inside the room', async () => {
+      ask({ position: [0, 1.6, 2], look_at: [0, 1, -2.5], fov: 70 })
+      const v = viewport()
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(v.setCamera).toHaveBeenCalledWith({ mode: 'eye', position: [0, 1.6, 2], lookAt: [0, 1, -2.5], fov: 70 })
+      expect(resultOf(messages, 2).content).toBe('The camera is at (0, 1.6, 2) looking at (0, 1, -2.5), field of view 70 degrees. It is inside the room.')
+    })
+
+    it('warns the model when it put the camera outside the room', async () => {
+      ask({ position: [0, 1.6, 20], look_at: [0, 1, 0] })
+      const v = viewport({ setCamera: vi.fn(async () => ({ inside: false })) })
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(resultOf(messages, 2).content).toContain('outside the room')
+    })
+
+    it('goes back to the overview', async () => {
+      ask({ mode: 'overview' })
+      const v = viewport({ setCamera: vi.fn(async () => ({ inside: null })) })
+      await sendMessage([], 'x', createToolContext(v))
+      expect(v.setCamera).toHaveBeenCalledWith({ mode: 'overview' })
+    })
+
+    it('refuses a bad request without moving the camera, and says why', async () => {
+      ask({ position: [0, 1.6, 2] }, { position: [0, 160, 20000], look_at: [0, 1, 0] })
+      const v = viewport()
+      const { messages } = await sendMessage([], 'x', createToolContext(v))
+      expect(resultOf(messages, 2)).toMatchObject({ is_error: true, content: expect.stringContaining('look_at must be three numbers') })
+      expect(resultOf(messages, 4)).toMatchObject({ is_error: true, content: expect.stringContaining('position must be three numbers') })
+      expect(v.setCamera).not.toHaveBeenCalled()
+    })
   })
 
   describe('read_floor_plan', () => {
