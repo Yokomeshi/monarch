@@ -19,9 +19,13 @@ Plans and photos:
 - For a floor plan, call read_floor_plan with its number and one real length (the plan's whole outer width or depth). If the plan shows no dimension, ask for one. Look at the picture it returns, then pass the walls to add_walls with their openings (kind "door" or "window"; treat a plain gap as a door) and add each furniture outline with add_furniture.
 - For photos of the real place, look at them and match what you can see: wall colours with paint_walls, floors and ceilings with set_room_finish, and the furniture that is there. Say which things you matched and which you guessed. A photo does not give sizes, so never change the walls from a photo alone.
 
+Views:
+- set_view changes what the user sees. "overview" shows the whole model from outside with the walls cut low, "top" shows the plan from above, and "inside" stands a person in a room at eye height: give position and look_at as [x, z] points inside the same room. Stand well back from what you want to show, near a wall or corner, facing across the room.
+- After building or changing a whole model, set the view to overview so the user can see into it.
+
 Checking and rendering:
 - Call look to see the 3D view as the user sees it. Use it after a batch of changes to check your work, and fix what is wrong.
-- Call render_photoreal only when the user asks for a realistic picture. It turns the current 3D view into a photograph, costs about $0.08, and shows the result to the user. Put the look in style (materials, light, time of day), and say what each piece of furniture is, so the picture does not guess. It is a picture of the model: to change the room, change the model and render again.
+- Call render_photoreal only when the user asks for a realistic picture. It turns the current 3D view into a photograph, costs about $0.08, and shows the result to the user. For a picture of a room, first use set_view with mode inside, so the picture is taken from within the room; an overview makes a picture of a model, not of a room. Put the look in style (materials, light, time of day), and say what each piece of furniture is, so the picture does not guess. It is a picture of the model: to change the room, change the model and render again.
 
 Keep replies short. Say what you changed, with sizes, and what you assumed. Do not claim a change you did not make with a tool.`
 
@@ -95,6 +99,17 @@ export const EDITOR_TOOLS = [
       overall_depth_m: { type: 'number', description: "The plan's real outer depth down the image, in metres. Give this or the width, not both." },
     },
     ['photo'],
+  ),
+  tool(
+    'set_view',
+    'Changes the view: the whole model from outside, the plan from above, or standing inside a room at eye height.',
+    {
+      mode: { type: 'string', enum: ['overview', 'top', 'inside'] },
+      position: point('For inside: where to stand,'),
+      look_at: point('For inside: the point to face,'),
+      cutaway: { type: 'boolean', description: 'For overview: false keeps the walls at full height. They are cut low if left out.' },
+    },
+    ['mode'],
   ),
   tool('look', 'Returns a picture of the 3D view as the user sees it now. Use it to check your changes.'),
   tool('render_photoreal', 'Turns the current 3D view into a photoreal picture and shows it to the user. Costs about $0.08, so use it only when the user asks for a realistic image.', { style: { type: 'string', description: 'How it should look: materials, light, time of day, and what each piece of furniture is.' } }, ['style']),

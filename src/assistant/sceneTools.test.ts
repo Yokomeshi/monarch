@@ -14,6 +14,7 @@ beforeEach(() => {
   useStore.setState({
     walls: [], openings: [], objects: [], lights: [], past: [], future: [], roomDefaults: ROOM_DEFAULTS, roomMaterials: {}, sun: DEFAULT_SUN,
     selectedWallId: null, selectedOpeningId: null, selectedObjectId: null, selectedRoomId: null,
+    tool: 'none', viewMode: '3d', cutaway: false, walkStart: null, frameExtent: null,
   })
 })
 
@@ -132,6 +133,38 @@ describe('furniture and finishes', () => {
     expect(() => run('set_room_finish', { room: 4, part: 'floor', color: '#000000' })).toThrow('room must be a number from 1 to 1')
     expect(run('set_sun', { enabled: true, hour: 18 })).toContain('18 h')
     expect(state().sun).toMatchObject({ enabled: true, hour: 18 })
+  })
+})
+
+describe('set_view', () => {
+  it('stands inside a room facing a point, which starts a walk there', () => {
+    run('add_walls', ROOM)
+    expect(run('set_view', { mode: 'inside', position: [4, 3], look_at: [1, 1] })).toContain('Standing in room 1 at (4, 3), at eye height')
+    expect(state().tool).toBe('walk')
+    // Facing from (4, 3) toward (1, 1): the walk camera looks along -z at yaw 0.
+    expect(state().walkStart).toMatchObject({ x: 4, z: 3 })
+    const { yaw } = state().walkStart!
+    expect(-Math.sin(yaw)).toBeCloseTo(-3 / Math.hypot(3, 2))
+    expect(-Math.cos(yaw)).toBeCloseTo(-2 / Math.hypot(3, 2))
+  })
+
+  it('refuses to stand outside every room, and says where the rooms are', () => {
+    run('add_walls', ROOM)
+    expect(() => run('set_view', { mode: 'inside', position: [9, 9], look_at: [1, 1] })).toThrow('(9, 9) is not inside a room, so walls would block the view. Stand inside one: room 1 at (2.5, 2).')
+    expect(() => run('set_view', { mode: 'inside', position: [1, 1], look_at: [1, 1] })).toThrow('different point')
+    expect(state().tool).not.toBe('walk')
+  })
+
+  it('goes back out to an overview with the walls cut low, or to the plan from above', () => {
+    run('add_walls', ROOM)
+    run('set_view', { mode: 'inside', position: [4, 3], look_at: [1, 1] })
+    expect(run('set_view', { mode: 'overview' })).toContain('walls cut low')
+    expect(state()).toMatchObject({ tool: 'none', viewMode: '3d', cutaway: true, frameExtent: { x: 2.5, z: 2, width: 6, depth: 5 } })
+    expect(run('set_view', { mode: 'overview', cutaway: false })).toContain('full height')
+    expect(state().cutaway).toBe(false)
+    run('set_view', { mode: 'top' })
+    expect(state()).toMatchObject({ viewMode: 'top', cutaway: false })
+    expect(() => run('set_view', { mode: 'sideways' })).toThrow('mode must be')
   })
 })
 

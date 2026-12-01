@@ -28,23 +28,26 @@ export function Scene() {
       <Capture />
       <color attach="background" args={['#1b1d21']} />
       <Lighting />
-      <Grid
-        args={[50, 50]}
-        cellSize={0.5}
-        sectionSize={5}
-        cellColor="#3a3f47"
-        sectionColor="#5b6470"
-        fadeDistance={60}
-        infiniteGrid
-      />
-      {/* The origin marker is a drafting aid; it would stand in the middle of the room on a walk. */}
-      {tool !== 'walk' && <axesHelper args={[1]} />}
-      {plan && (
-        <Suspense fallback={null}>
-          <PlanBackdrop key={plan.url} plan={plan} />
-          <CalibrationOverlay plan={plan} />
-        </Suspense>
-      )}
+      {/* Drafting aids: left out of the pictures made for a photoreal render (see Capture). */}
+      <group name="drafting-aids">
+        <Grid
+          args={[50, 50]}
+          cellSize={0.5}
+          sectionSize={5}
+          cellColor="#3a3f47"
+          sectionColor="#5b6470"
+          fadeDistance={60}
+          infiniteGrid
+        />
+        {/* The origin marker is a drafting aid; it would stand in the middle of the room on a walk. */}
+        {tool !== 'walk' && <axesHelper args={[1]} />}
+        {plan && (
+          <Suspense fallback={null}>
+            <PlanBackdrop key={plan.url} plan={plan} />
+            <CalibrationOverlay plan={plan} />
+          </Suspense>
+        )}
+      </group>
       <Rooms />
       <Walls />
       <SuggestedWalls />

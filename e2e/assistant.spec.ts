@@ -1,5 +1,5 @@
 import { test as plain } from '@playwright/test'
-import { expect, test } from './helpers'
+import { colourAt, expect, test } from './helpers'
 
 // The model is replaced by a script of replies. Everything else is real: the editor, its store,
 // the 3D view and the picture of it.
@@ -90,4 +90,65 @@ plain('the assistant explains a server that is not set up, and keeps what was ty
   // It closes out of the way again.
   await app.getByRole('button', { name: 'Close the assistant' }).click()
   await expect(app.getByRole('button', { name: 'Assistant' })).toBeVisible()
+})
+
+test('the assistant stands inside a room, and renders a clean picture of the model without the editor\'s grid', async ({ app }) => {
+  const sent: Sent[] = []
+  const script = [
+    turn(tool('a', 'add_walls', ROOM), tool('b', 'add_furniture', { kind: 'sofa', position: [0, -1.4] })),
+    turn(tool('c', 'set_view', { mode: 'inside', position: [9, 9], look_at: [0, 0] })), // outside: refused
+    turn(tool('d', 'set_view', { mode: 'inside', position: [1.8, 1.4], look_at: [-0.5, -1.4] })),
+    turn(tool('e', 'look', {})),
+    turn(tool('f', 'set_view', { mode: 'overview' })),
+    turn(tool('g', 'render_photoreal', { style: 'oak floor, a grey fabric sofa' })),
+    say('Rendered.'),
+  ]
+  await app.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: script[sent.length - 1] })
+  })
+  let rendered: { prompt: string; images: string[] } | undefined
+  await app.route('**/render', async (route) => {
+    rendered = route.request().postDataJSON()
+    await route.fulfill({ json: { images: [{ url: 'https://fal.test/out.png' }] } })
+  })
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  await app.route('https://fal.test/out.png', (route) => route.fulfill({ body: png, contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' } }))
+
+  await app.getByRole('button', { name: 'Assistant' }).click()
+  await app.getByLabel('Message to the assistant').fill('show me the room from inside, then render the model')
+  await app.getByLabel('Message to the assistant').press('Enter')
+  await expect(app.getByText('Rendered.')).toBeVisible({ timeout: 30_000 })
+
+  expect(results(sent[2])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('is not inside a room') })
+  expect(results(sent[3])[0].content).toContain('Standing in room 1 at (1.8, 1.4), at eye height')
+  // From inside, the picture is of walls, floor and ceiling: not the editor's dark surroundings.
+  const brightness = (data: string, x: number, y: number) =>
+    app.evaluate(async ([b64, fx, fy]) => {
+      const img = new Image()
+      img.src = `data:image/jpeg;base64,${b64}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = img.width
+      c.height = img.height
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0)
+      const [r, gr, b] = g.getImageData(Math.floor(img.width * (fx as number)), Math.floor(img.height * (fy as number)), 1, 1).data
+      return (r + gr + b) / 3
+    }, [data, x, y] as const)
+  const inside = (results(sent[4])[0].content as { source: { data: string } }[])[0].source.data
+  expect(await brightness(inside, 0.5, 0.06), 'a ceiling overhead').toBeGreaterThan(90)
+
+  // Back outside for the render: walls cut low, and the picture sent to fal has a pale background and no grid.
+  expect(results(sent[5])[0].content).toContain('walls cut low')
+  await expect(app.getByRole('button', { name: 'Cutaway' })).toHaveAttribute('aria-pressed', 'true')
+  expect(rendered!.prompt).toBe('oak floor, a grey fabric sofa')
+  const clean = rendered!.images[0].split(',')[1]
+  for (const [x, y] of [[0.03, 0.03], [0.97, 0.03], [0.03, 0.97], [0.97, 0.97]]) expect(await brightness(clean, x, y), 'a pale background in every corner').toBeGreaterThan(200)
+  // The editor itself keeps its dark background and grid.
+  const editor = (await app.locator('canvas').boundingBox())!
+  expect((await colourAt(app, { x: editor.x + 20, y: editor.y + editor.height - 20 }))[0]).toBeLessThan(90)
+  // The render is shown in the panel, and enlarges on a click.
+  await app.getByRole('button', { name: 'Enlarge: Photoreal render of the view' }).click()
+  await expect(app.getByRole('dialog', { name: 'Picture, enlarged' })).toBeVisible()
 })

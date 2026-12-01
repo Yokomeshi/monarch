@@ -67,6 +67,8 @@ interface State {
   viewMode: ViewMode
   /** Bumped to ask the camera to frame the plan, or `frameExtent` when there is one. */
   frameRequest: number
+  /** Where a walk begins and which way it faces, when something other than the Walk button starts it. A new object for each request. */
+  walkStart: { x: number; z: number; yaw: number } | null
   /** What the camera frames instead of the plan: the model's own extent, in world metres, centred on (x, z). */
   frameExtent: { x: number; z: number; width: number; depth: number } | null
   /** Earlier states of the model, oldest first, for undo; and undone states, next first, for redo. */
@@ -139,6 +141,8 @@ interface State {
   setUnits: (units: Units) => void
   setViewMode: (mode: ViewMode) => void
   requestFrame: () => void
+  /** Stand at `position` at eye height, facing `lookAt`: starts a walk there, or moves one that is under way. */
+  walkFrom: (position: Vec2, lookAt: Vec2) => void
   /** Ask the camera to frame the walls and furniture, wherever they are. Does nothing while there are none. */
   frameModel: () => void
   requestCapture: (kind: 'image' | 'panorama') => void
@@ -253,6 +257,7 @@ export const useStore = create<State>()((set, get) => ({
   viewMode: '3d',
   frameRequest: 0,
   frameExtent: null,
+  walkStart: null,
   captureRequest: null,
   past: [],
   future: [],
@@ -291,6 +296,11 @@ export const useStore = create<State>()((set, get) => ({
   setUnits: (units) => set({ units }),
   setViewMode: (viewMode) => set((s) => ({ viewMode, frameRequest: s.frameRequest + 1 })),
   requestFrame: () => set((s) => ({ frameExtent: null, frameRequest: s.frameRequest + 1 })),
+  walkFrom: (position, lookAt) => {
+    if (get().tool !== 'walk') get().setTool('walk')
+    // The walk camera looks along -z when its yaw is 0, and turns counter-clockwise seen from above.
+    set({ walkStart: { ...position, yaw: Math.atan2(position.x - lookAt.x, position.z - lookAt.z) } })
+  },
   frameModel: () => {
     const { walls, objects, frameRequest } = get()
     const points = [...walls.flatMap((w) => [w.start, w.end]), ...objects.map((o) => o.position)]
