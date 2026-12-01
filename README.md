@@ -89,3 +89,9 @@ After a photoreal render, ask Claude to match the 3D scene to it. It calls `comp
 `read_floor_plan` also finds furniture drawn as plain rectangles (a bed, a table, a sofa as thin outlines inside the rooms). They show in green on the picture, and Claude gets each one's middle and size in metres, then decides what it is from its size and any label, and builds it. It does not find furniture drawn as icons, curves or hatching, or furniture touching a wall.
 
 In the 3D scene, `walls()` draws a closed door leaf in a door, glass in a frame in a window, and nothing in a plain doorway (`kind: 'opening'`). The leaves and the glass can be recoloured with `set_material` on `doors` and `windows`.
+
+## The assistant in the editor
+
+The **Assistant** button (top left of the 3D view) opens a chat that edits the same model you edit by hand. Ask for a room, a wall moved, walls painted, a door, a sofa of a given size, or attach a floor plan or photos of the place. Whatever it changes shows up in the editor's own panels: select it to adjust it, or press Undo. Ask for a realistic picture and it renders the current 3D view through fal (about $0.08).
+
+It needs `ANTHROPIC_API_KEY`, and `FAL_KEY` for renders, set as described above. `/chat.html` is the earlier experiment, where Claude draws a scene from code. Its scenes cannot be edited by hand.

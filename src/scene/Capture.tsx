@@ -41,10 +41,35 @@ function download(url: string, name: string) {
   a.click()
 }
 
+let capturer: ((side: number) => string) | null = null
+
+/**
+ * The 3D view as it is now, as a JPEG data: URL at most `side` pixels on its longest side.
+ * Null while there is no view to take a picture of. For the assistant, which looks at its own work.
+ */
+export const captureView = (side: number): string | null => capturer?.(side) ?? null
+
 /** Saves pictures of the scene on request: the current view as a large image, or a 360° panorama. */
 export function Capture() {
   const request = useStore((s) => s.captureRequest)
   const { gl, scene, camera, size } = useThree()
+
+  useEffect(() => {
+    capturer = (side) => {
+      // Draw and read straight away, before the canvas is cleared.
+      gl.render(scene, camera)
+      const from = gl.domElement
+      const scale = Math.min(1, side / Math.max(from.width, from.height))
+      const copy = document.createElement('canvas')
+      copy.width = Math.round(from.width * scale)
+      copy.height = Math.round(from.height * scale)
+      copy.getContext('2d')!.drawImage(from, 0, 0, copy.width, copy.height)
+      return copy.toDataURL('image/jpeg', 0.85)
+    }
+    return () => {
+      capturer = null
+    }
+  }, [gl, scene, camera])
 
   useEffect(() => {
     if (!request) return

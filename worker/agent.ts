@@ -7,6 +7,7 @@
 // Anthropic's reply. The browser runs the tools Claude asks for (they act on its viewport) and
 // posts again with the results.
 
+import { EDITOR_SYSTEM, EDITOR_TOOLS } from './editorAgent.ts'
 import { json, sameText } from './jev.ts'
 
 interface Env {
@@ -158,11 +159,11 @@ const TOOLS = [
   },
 ]
 
-/** The messages must at least be a non-empty list that starts with the user, as the API requires. */
-function messagesOf(text: string): unknown[] | undefined {
+/** What the browser sent: which app is asking, and messages that are at least a non-empty list starting with the user, as the API requires. */
+function requestOf(text: string): { editor: boolean; messages: unknown[] } | undefined {
   try {
-    const { messages } = JSON.parse(text)
-    return Array.isArray(messages) && messages.length > 0 && messages[0]?.role === 'user' ? messages : undefined
+    const { app, messages } = JSON.parse(text)
+    return Array.isArray(messages) && messages.length > 0 && messages[0]?.role === 'user' ? { editor: app === 'editor', messages } : undefined
   } catch {
     return undefined
   }
@@ -175,15 +176,18 @@ export async function agentRequest(request: Request, key: string): Promise<Respo
   if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return tooLarge
   const text = await request.text()
   if (text.length > MAX_BODY_BYTES) return tooLarge
-  const messages = messagesOf(text)
-  if (!messages) return json(400, { error: 'No messages were sent.' })
+  const asked = requestOf(text)
+  if (!asked) return json(400, { error: 'No messages were sent.' })
+  // The browser only says which of the two fixed set-ups it wants. It cannot send its own instructions or tools.
+  const [system, tools] = asked.editor ? [EDITOR_SYSTEM, EDITOR_TOOLS] : [SYSTEM, TOOLS]
+  const { messages } = asked
 
   let upstream: Response
   try {
     upstream = await fetch(API_URL, {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: SYSTEM, tools: TOOLS, messages }),
+      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system, tools, messages }),
     })
   } catch (err) {
     // The runtime's own words say why, which "could not reach" alone does not. The key is kept out of them.

@@ -127,7 +127,8 @@ async function renderPhotorealTool(input: Record<string, unknown>, ctx: ToolCont
   ]
 }
 
-async function floorPlanTool(input: Record<string, unknown>, ctx: ToolContext): Promise<Block[] | string> {
+/** Reads the attached photo the input names as a floor plan: what was found as text, with a picture of it. */
+export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<ToolContext, 'photos' | 'plans'>): Promise<Block[] | string> {
   const number = Number(input.photo)
   const url = ctx.plans[number - 1]
   if (!url) return `There is no photo ${input.photo}. ${ctx.photos.length} photo(s) have been attached.`
@@ -156,7 +157,7 @@ async function compareLookTool(ctx: ToolContext): Promise<Block[] | string> {
   ]
 }
 
-async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<Pick<Block & { type: 'tool_result' }, 'content' | 'is_error'>> {
+async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   try {
     if (name === 'render_viewport') {
       const result = await ctx.viewport.render(String(input.code ?? ''))
@@ -200,41 +201,63 @@ export interface TurnResult {
   stoppedEarly: boolean
 }
 
+/** What a tool gives back to the model. */
+export type ToolOutcome = Pick<Block & { type: 'tool_result' }, 'content' | 'is_error'>
+
+export interface Conversation {
+  password: string
+  /** Which of the server's fixed set-ups to use: the chat page's (the default) or the editor's. */
+  app?: 'editor'
+  runTool: (name: string, input: Record<string, unknown>) => Promise<ToolOutcome>
+  /** A model that keeps calling tools is stopped after this many rounds. */
+  maxSteps?: number
+}
+
 /**
  * Adds the user's message (text, or text and photos) to the conversation and runs it until the model answers without asking for a tool.
  * `onProgress` is given the conversation after each step. Throws AgentError if the route fails,
  * leaving the caller's own copy of the conversation as it was.
  */
-export async function sendMessage(
+export async function converse(
   history: Message[],
   content: string | Block[],
-  ctx: ToolContext,
+  { password, app, runTool: run, maxSteps = MAX_STEPS }: Conversation,
   onProgress: (messages: Message[]) => void = () => {},
 ): Promise<TurnResult> {
-  ctx.renders = 0
   let messages: Message[] = [...history, { role: 'user', content }]
   onProgress(messages)
-  for (let step = 0; step < MAX_STEPS; step++) {
+  for (let step = 0; step < maxSteps; step++) {
     const response = await fetch('agent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(ctx.password && { 'X-App-Password': ctx.password }) },
-      body: JSON.stringify({ messages: withLatestScreenshotOnly(messages) }),
+      headers: { 'Content-Type': 'application/json', ...(password && { 'X-App-Password': password }) },
+      body: JSON.stringify({ ...(app && { app }), messages: withLatestScreenshotOnly(messages) }),
     })
     const body = await response.json().catch(() => undefined) // not JSON, as from a static host's 404 page
     if (!response.ok) {
       const reason = body?.error ?? body?.error?.message
       throw new AgentError(response.status, typeof reason === 'string' ? reason.replace(/\.$/, '') : undefined)
     }
-    const content: Block[] = body.content ?? []
-    messages = [...messages, { role: 'assistant', content }]
+    const reply: Block[] = body.content ?? []
+    messages = [...messages, { role: 'assistant', content: reply }]
     onProgress(messages)
-    const calls = content.filter((b): b is Block & { type: 'tool_use' } => b.type === 'tool_use')
+    const calls = reply.filter((b): b is Block & { type: 'tool_use' } => b.type === 'tool_use')
     if (body.stop_reason !== 'tool_use' || calls.length === 0) return { messages, stoppedEarly: false }
 
     const results: Block[] = []
-    for (const call of calls) results.push({ type: 'tool_result', tool_use_id: call.id, ...(await runTool(call.name, call.input, ctx)) })
+    for (const call of calls) results.push({ type: 'tool_result', tool_use_id: call.id, ...(await run(call.name, call.input)) })
     messages = [...messages, { role: 'user', content: results }]
     onProgress(messages)
   }
   return { messages, stoppedEarly: true }
+}
+
+/** The chat page's conversation: its tools act on the viewport in `ctx`. */
+export function sendMessage(
+  history: Message[],
+  content: string | Block[],
+  ctx: ToolContext,
+  onProgress: (messages: Message[]) => void = () => {},
+): Promise<TurnResult> {
+  ctx.renders = 0
+  return converse(history, content, { password: ctx.password, runTool: (name, input) => runTool(name, input, ctx) }, onProgress)
 }

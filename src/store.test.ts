@@ -706,3 +706,18 @@ describe('undo and redo', () => {
     expect(store().past).toHaveLength(UNDO_LIMIT)
   })
 })
+
+describe('framing the model', () => {
+  it('frames the walls and furniture wherever they are, with a margin, and Frame plan goes back to the plan', () => {
+    useStore.setState({ walls: [], objects: [], frameExtent: null })
+    const before = store().frameRequest
+    store().frameModel()
+    expect(store().frameRequest).toBe(before) // nothing to frame
+    useStore.setState({ walls: [createWall(p(10, 10), p(14, 10)), createWall(p(14, 10), p(14, 13))] })
+    store().frameModel()
+    expect(store().frameExtent).toEqual({ x: 12, z: 11.5, width: 5, depth: 4 })
+    expect(store().frameRequest).toBe(before + 1)
+    store().requestFrame()
+    expect(store().frameExtent).toBeNull()
+  })
+})

@@ -65,8 +65,10 @@ const UNCALIBRATED_WIDTH_M = 20
 interface State {
   units: Units
   viewMode: ViewMode
-  /** Bumped to ask the camera to frame the plan. */
+  /** Bumped to ask the camera to frame the plan, or `frameExtent` when there is one. */
   frameRequest: number
+  /** What the camera frames instead of the plan: the model's own extent, in world metres, centred on (x, z). */
+  frameExtent: { x: number; z: number; width: number; depth: number } | null
   /** Earlier states of the model, oldest first, for undo; and undone states, next first, for redo. */
   past: Snapshot[]
   future: Snapshot[]
@@ -137,6 +139,8 @@ interface State {
   setUnits: (units: Units) => void
   setViewMode: (mode: ViewMode) => void
   requestFrame: () => void
+  /** Ask the camera to frame the walls and furniture, wherever they are. Does nothing while there are none. */
+  frameModel: () => void
   requestCapture: (kind: 'image' | 'panorama') => void
   undo: () => void
   redo: () => void
@@ -248,6 +252,7 @@ export const useStore = create<State>()((set, get) => ({
   units: 'metric',
   viewMode: '3d',
   frameRequest: 0,
+  frameExtent: null,
   captureRequest: null,
   past: [],
   future: [],
@@ -285,7 +290,17 @@ export const useStore = create<State>()((set, get) => ({
 
   setUnits: (units) => set({ units }),
   setViewMode: (viewMode) => set((s) => ({ viewMode, frameRequest: s.frameRequest + 1 })),
-  requestFrame: () => set((s) => ({ frameRequest: s.frameRequest + 1 })),
+  requestFrame: () => set((s) => ({ frameExtent: null, frameRequest: s.frameRequest + 1 })),
+  frameModel: () => {
+    const { walls, objects, frameRequest } = get()
+    const points = [...walls.flatMap((w) => [w.start, w.end]), ...objects.map((o) => o.position)]
+    if (points.length === 0) return
+    const [xs, zs] = [points.map((p) => p.x), points.map((p) => p.z)]
+    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    // A metre of margin, and never so close that a single piece fills the view.
+    const frameExtent = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, width: Math.max(x1 - x0, 2) + 1, depth: Math.max(z1 - z0, 2) + 1 }
+    set({ frameExtent, frameRequest: frameRequest + 1 })
+  },
   requestCapture: (kind) => set({ captureRequest: { kind } }),
 
   undo: () => {
@@ -333,6 +348,7 @@ export const useStore = create<State>()((set, get) => ({
       calibrationLine: null,
       draft: [],
       ...NO_SUGGESTION,
+      frameExtent: null,
       frameRequest: s.frameRequest + 1,
     }))
   },
@@ -362,6 +378,7 @@ export const useStore = create<State>()((set, get) => ({
       tool: 'none',
       calibrationPoints: [],
       calibrationLine: [a, b],
+      frameExtent: null,
       frameRequest: s.frameRequest + 1,
     }))
   },
@@ -719,6 +736,7 @@ export const useStore = create<State>()((set, get) => ({
       selectedWallId: null,
       draft: [],
       tool: 'none',
+      frameExtent: null,
       frameRequest: s.frameRequest + 1,
     }))
   },
