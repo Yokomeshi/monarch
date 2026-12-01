@@ -19,10 +19,10 @@ export function CameraRig() {
 
   useEffect(() => {
     if (!controls) return
-    const { plan } = useStore.getState()
-    const width = plan ? plan.widthPx * plan.metresPerPx : DEFAULT_EXTENT_M
-    const depth = plan ? plan.heightPx * plan.metresPerPx : DEFAULT_EXTENT_M
-    frame(camera as OrthoCam | PerspCam, controls, width, depth)
+    const { plan, frameExtent } = useStore.getState()
+    const width = frameExtent?.width ?? (plan ? plan.widthPx * plan.metresPerPx : DEFAULT_EXTENT_M)
+    const depth = frameExtent?.depth ?? (plan ? plan.heightPx * plan.metresPerPx : DEFAULT_EXTENT_M)
+    frame(camera as OrthoCam | PerspCam, controls, width, depth, frameExtent?.x ?? 0, frameExtent?.z ?? 0)
   }, [frameRequest, camera, controls])
 
   if (walking) return <WalkRig />
@@ -39,21 +39,21 @@ export function CameraRig() {
   )
 }
 
-function frame(camera: OrthoCam | PerspCam, controls: OrbitControlsImpl, width: number, depth: number) {
-  controls.target.set(0, 0, 0)
+function frame(camera: OrthoCam | PerspCam, controls: OrbitControlsImpl, width: number, depth: number, x: number, z: number) {
+  controls.target.set(x, 0, z)
   if ('isOrthographicCamera' in camera && camera.isOrthographicCamera) {
     // drei sizes the ortho frustum in screen pixels, so zoom is pixels per metre.
     const viewW = camera.right - camera.left
     const viewH = camera.top - camera.bottom
-    camera.position.set(0, 100, 0)
+    camera.position.set(x, 100, z)
     camera.zoom = FIT_MARGIN * Math.min(viewW / width, viewH / depth)
   } else {
     const persp = camera as PerspCam
     const radius = Math.hypot(width, depth) / 2
     const dist = radius / Math.sin((persp.fov * Math.PI) / 360) / FIT_MARGIN
-    camera.position.copy(new Vector3(1, 0.8, 1).normalize().multiplyScalar(dist))
+    camera.position.copy(new Vector3(1, 0.8, 1).normalize().multiplyScalar(dist)).add(new Vector3(x, 0, z))
   }
-  camera.lookAt(0, 0, 0)
+  camera.lookAt(x, 0, z)
   camera.updateProjectionMatrix()
   controls.update()
 }

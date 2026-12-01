@@ -1,3 +1,4 @@
+import { Assistant } from './assistant/Assistant'
 import { Scene } from './scene/Scene'
 import { Inspector, Sidebar } from './ui/Sidebar'
 import { ViewToolbar } from './ui/ViewToolbar'
@@ -11,6 +12,7 @@ export function App() {
       <main className={`viewport tool-${tool}`}>
         <Scene />
         <ViewToolbar />
+        <Assistant />
         {tool === 'walk' && (
           <div className="walk-help">
             <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrow keys to move · <kbd>Shift</kbd> to go faster ·

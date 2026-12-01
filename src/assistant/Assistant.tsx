@@ -1,0 +1,226 @@
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { photoDataUrl } from '../ai/falClient'
+import { AgentError, converse, PLAN_CAPTION, RENDER_CAPTION, type Block, type Message } from '../chat/agentLoop'
+import { useStore } from '../store'
+import { runAssistantTool, type AssistantContext } from './assistant'
+import './assistant.css'
+
+/** Largest side of the copy of a photo kept for reading floor plans: the size the plan reader works at. */
+const PLAN_SIDE = 1600
+/** Building a plan takes a reading, the walls, the furniture and a look: more rounds than a small edit. */
+const MAX_STEPS = 12
+
+const TOOL_LABELS: Record<string, string> = {
+  get_scene: 'Reading the model',
+  add_walls: 'Adding walls',
+  update_wall: 'Changing a wall',
+  move_wall: 'Moving a wall',
+  delete_wall: 'Removing a wall',
+  paint_walls: 'Painting walls',
+  add_opening: 'Adding an opening',
+  update_opening: 'Changing an opening',
+  delete_opening: 'Removing an opening',
+  add_furniture: 'Adding furniture',
+  update_furniture: 'Changing furniture',
+  delete_furniture: 'Removing furniture',
+  set_room_finish: 'Changing a floor or ceiling',
+  set_sun: 'Setting the sun',
+  read_floor_plan: 'Reading the floor plan',
+  look: 'Checking the result',
+  render_photoreal: 'Making a photoreal picture (about 20 seconds)',
+}
+
+type Line = { kind: 'user' | 'assistant' | 'tool'; text: string } | { kind: 'image'; src: string; alt: string }
+
+/** What the panel shows for a message: what was said, a line for each tool used, and the pictures meant for the user. */
+function lines(message: Message): Line[] {
+  if (typeof message.content === 'string') return [{ kind: message.role, text: message.content }]
+  return message.content.flatMap((b: Block): Line[] => {
+    if (b.type === 'text' && b.text.trim()) return [{ kind: message.role, text: b.text }]
+    if (b.type === 'tool_use') return [{ kind: 'tool', text: TOOL_LABELS[b.name] ?? 'Working' }]
+    // A render or a plan reading is for the user too. What `look` returns is only for the model.
+    if (b.type === 'tool_result' && Array.isArray(b.content)) {
+      const caption = b.content.find((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION))
+      if (!caption || caption.type !== 'text') return []
+      const alt = caption.text === RENDER_CAPTION ? 'Photoreal render of the view' : 'Floor plan with what was found'
+      return b.content.flatMap((c): Line[] => (c.type === 'image' ? [{ kind: 'image', src: `data:${c.source.media_type};base64,${c.source.data}`, alt }] : []))
+    }
+    return []
+  })
+}
+
+/** The model writes **bold** even when asked not to, so it is shown as bold. */
+function rich(text: string): ReactNode {
+  return text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : <Fragment key={i}>{part}</Fragment>))
+}
+
+/** The assistant: a chat that edits the same model as the editor's own tools. */
+export function Assistant() {
+  const [open, setOpen] = useState(false)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  // Photos waiting to go with the next message: the usual size, and a larger one for reading floor plans.
+  const [attached, setAttached] = useState<{ photo: string; plan: string }[]>([])
+  const [enlarged, setEnlarged] = useState<string | null>(null)
+  const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0 }), [])
+  const log = useRef<HTMLDivElement>(null)
+  const shown = useMemo(() => messages.flatMap(lines), [messages])
+
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight })
+  }, [shown.length, busy])
+
+  async function send() {
+    const message = text.trim()
+    if (!message || busy) return
+    // Each photo is numbered, so the model can say which one it means.
+    const first = ctx.photos.length
+    const content: Block[] = [
+      ...attached.flatMap(({ photo }, i): Block[] => [
+        { type: 'text', text: `Photo ${first + i + 1}:` },
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo.split(',')[1] ?? '' } },
+      ]),
+      { type: 'text', text: message },
+    ]
+    setText('')
+    setAttached([])
+    setError('')
+    setBusy(true)
+    ctx.password = useStore.getState().accessPassword
+    ctx.photos.push(...attached.map((a) => a.photo))
+    ctx.plans.push(...attached.map((a) => a.plan))
+    ctx.renders = 0
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const conversation = { password: ctx.password, app: 'editor' as const, maxSteps: MAX_STEPS, runTool: (name: string, input: Record<string, unknown>) => runAssistantTool(name, input, ctx) }
+        const { messages: done, stoppedEarly } = await converse(messages, attached.length ? content : message, conversation, setMessages)
+        setMessages(done)
+        if (stoppedEarly) setError('Stopped after many steps. Send another message to continue.')
+        break
+      } catch (err) {
+        if (err instanceof AgentError && err.status === 401 && attempt === 0) {
+          const entered = window.prompt('Enter the access password')
+          if (entered) {
+            ctx.password = entered
+            useStore.getState().setAccessPassword(entered)
+            continue
+          }
+        }
+        // Back to before this message. Changes already made to the model stay, and can be undone.
+        setMessages(messages)
+        ctx.photos.length = first
+        ctx.plans.length = first
+        setAttached(attached)
+        setText(message)
+        setError(err instanceof Error ? err.message : String(err))
+        break
+      }
+    }
+    setBusy(false)
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="assistant-open" onClick={() => setOpen(true)}>
+        Assistant
+      </button>
+    )
+  }
+  return (
+    <>
+      <section className="assistant" aria-label="Assistant">
+        <header>
+          <span>Assistant</span>
+          <button type="button" onClick={() => setOpen(false)} aria-label="Close the assistant">
+            ×
+          </button>
+        </header>
+        <div className="assistant-log" ref={log}>
+          {shown.length === 0 && (
+            <p className="assistant-hint">
+              Ask for a change, or attach a floor plan or photos of the place. Try: a 4 x 5 m living room with a sofa on the long wall. Whatever I change, you can adjust by hand or undo.
+            </p>
+          )}
+          {shown.map((l, i) =>
+            l.kind === 'image' ? (
+              <button type="button" key={i} className="assistant-picture" onClick={() => setEnlarged(l.src)} aria-label={`Enlarge: ${l.alt}`}>
+                <img src={l.src} alt={l.alt} />
+              </button>
+            ) : (
+              <p key={i} className={`assistant-line from-${l.kind}`}>
+                {l.kind === 'assistant' ? rich(l.text) : l.text}
+              </p>
+            ),
+          )}
+          {busy && <p className="assistant-line from-tool">Working…</p>}
+          {error && (
+            <p className="assistant-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        {attached.length > 0 && (
+          <div className="assistant-photos">
+            {attached.map(({ photo }, i) => (
+              <button type="button" key={i} title="Remove this photo" onClick={() => setAttached(attached.filter((_, j) => j !== i))}>
+                <img src={photo} alt={`Attached photo ${i + 1}`} />
+              </button>
+            ))}
+          </div>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void send()
+          }}
+        >
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void send()
+              }
+            }}
+            placeholder="Ask for a change"
+            rows={2}
+            aria-label="Message to the assistant"
+          />
+          <label className="assistant-attach" title="Attach a floor plan or a photo">
+            Photo
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              data-testid="assistant-photo"
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) setAttached([...attached, { photo: await photoDataUrl(file), plan: await photoDataUrl(file, PLAN_SIDE) }])
+              }}
+            />
+          </label>
+          <button type="submit" disabled={busy || !text.trim()}>
+            Send
+          </button>
+        </form>
+      </section>
+      {enlarged && (
+        <div className="assistant-enlarged" role="dialog" aria-label="Picture, enlarged">
+          <img src={enlarged} alt="The picture, enlarged" />
+          <div>
+            <a href={enlarged} download="monarch-picture.jpg">
+              Download
+            </a>
+            <button type="button" onClick={() => setEnlarged(null)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

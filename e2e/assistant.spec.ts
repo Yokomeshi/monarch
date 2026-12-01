@@ -1,0 +1,93 @@
+import { test as plain } from '@playwright/test'
+import { expect, test } from './helpers'
+
+// The model is replaced by a script of replies. Everything else is real: the editor, its store,
+// the 3D view and the picture of it.
+type Sent = { app?: string; messages: { content: unknown }[] }
+const tool = (id: string, name: string, input: object) => ({ type: 'tool_use', id, name, input })
+const turn = (...content: object[]) => ({ content, stop_reason: content.some((c) => (c as { type: string }).type === 'tool_use') ? 'tool_use' : 'end_turn' })
+const say = (text: string) => turn({ type: 'text', text })
+const results = (sent: Sent) => sent.messages.at(-1)!.content as { content: string | { type: string; source?: { data: string } }[]; is_error?: boolean }[]
+
+// A 5 x 4 m room centred on the origin, with a door in the bottom wall.
+const ROOM = {
+  walls: [
+    { start: [-2.5, -2], end: [2.5, -2] },
+    { start: [2.5, -2], end: [2.5, 2] },
+    { start: [2.5, 2], end: [-2.5, 2], openings: [{ kind: 'door', position: 1 }] },
+    { start: [-2.5, 2], end: [-2.5, -2] },
+  ],
+}
+
+test('the assistant builds a room in the editor, checks it, and its work can be changed and undone by hand', async ({ app }) => {
+  const sent: Sent[] = []
+  const reply = (call: number) => {
+    if (call === 0) return turn({ type: 'text', text: 'Building it.' }, tool('a', 'add_walls', ROOM), tool('b', 'add_furniture', { kind: 'sofa', position: [0, -1.4], width: 1.95, depth: 0.5, height: 0.41 }))
+    if (call === 1) return turn(tool('c', 'look', {}))
+    if (call === 2) return say('Built a **5 x 4 m** room with a sofa.')
+    if (call === 3) return turn(tool('d', 'get_scene', {}))
+    if (call === 4) {
+      // Move the right wall, using the id the scene listing gave: the wall that runs (2.5, -2) to (2.5, 2).
+      const id = /wall (\w{6}): \(2\.5, -2\) to \(2\.5, 2\)/.exec(results(sent[4])[0].content as string)![1]
+      return turn(tool('e', 'move_wall', { id, dx: 1 }), tool('f', 'paint_walls', { color: '#336699' }))
+    }
+    return say('Moved and painted.')
+  }
+  await app.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: reply(sent.length - 1) })
+  })
+
+  await app.getByRole('button', { name: 'Assistant' }).click()
+  const message = app.getByLabel('Message to the assistant')
+  await message.fill('a 5 x 4 m room with a sofa')
+  await message.press('Enter')
+  // Bold is shown as bold, not as asterisks.
+  await expect(app.getByText('Built a 5 x 4 m room with a sofa.')).toBeVisible()
+  await expect(app.locator('.assistant strong')).toHaveText('5 x 4 m')
+
+  // The server was asked for the editor's set-up, and the tools ran on the real model.
+  expect(sent[0].app).toBe('editor')
+  const [walls, sofa] = results(sent[1])
+  expect(walls.content).toContain('Added 4 walls')
+  expect(walls.content).toContain('Added 1 opening.')
+  expect(sofa.content).toContain('1.95 wide x 0.5 deep x 0.41 high')
+  // The editor recognises the closed walls as a room, and lists the pieces in its own panels.
+  await expect(app.getByTestId('rooms')).toContainText('Room 1')
+  await expect(app.getByTestId('rooms')).toContainText('m²')
+  // `look` gave the model a real picture of the 3D view.
+  const picture = (results(sent[2])[0].content as { type: string; source?: { data: string } }[])[0]
+  expect(picture.type).toBe('image')
+  expect(picture.source!.data.length).toBeGreaterThan(3000)
+
+  // A second message: the scene listing gives ids, and a wall moves with the walls joined to it.
+  await message.fill('make the room a metre wider and paint the walls blue')
+  await message.press('Enter')
+  await expect(app.getByText('Moved and painted.')).toBeVisible()
+  expect(results(sent[4])[0].content).toContain('- room 1:')
+  expect(results(sent[5])[0].content).toContain('2 joined walls stretched with it')
+  expect(results(sent[5])[1].content).toContain('Painted 4 walls')
+  await expect(app.getByTestId('rooms')).toContainText('Room 1') // still one closed room
+  await expect(app.getByTestId('rooms')).not.toContainText('Room 2')
+
+  // The assistant's work is undone like any edit made by hand.
+  const undo = app.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeEnabled()
+  for (let i = 0; i < 6 && (await undo.isEnabled()); i++) await undo.click()
+  await expect(undo).toBeDisabled()
+  await expect(app.getByTestId('rooms')).toHaveCount(0) // no walls, so no rooms panel at all
+})
+
+// The plain test, not the one that fails on page errors: the browser logs the refused request, as it should.
+plain('the assistant explains a server that is not set up, and keeps what was typed', async ({ page: app }) => {
+  await app.route('**/agent', (route) => route.fulfill({ status: 500, json: { error: 'The server is not configured for Claude.' } }))
+  await app.goto('/')
+  await app.getByRole('button', { name: 'Assistant' }).click()
+  await app.getByLabel('Message to the assistant').fill('hello')
+  await app.getByRole('button', { name: 'Send' }).click()
+  await expect(app.getByRole('alert')).toContainText('The server is not configured for Claude')
+  await expect(app.getByLabel('Message to the assistant')).toHaveValue('hello')
+  // It closes out of the way again.
+  await app.getByRole('button', { name: 'Close the assistant' }).click()
+  await expect(app.getByRole('button', { name: 'Assistant' })).toBeVisible()
+})
