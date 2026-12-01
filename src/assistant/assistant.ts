@@ -26,19 +26,25 @@ const image = (dataUrl: string): Block => ({
   source: { type: 'base64', media_type: /^data:(image\/[a-z]+);/.exec(dataUrl)?.[1] ?? 'image/jpeg', data: dataUrl.split(',')[1] ?? '' },
 })
 
-/** The 3D view, or a refusal when it cannot be pictured yet. */
-function view(side: number): string {
-  const picture = captureView(side)
+/** The 3D view, or a refusal when it cannot be pictured yet. `clean` leaves out the grid and other drafting aids. */
+function view(side: number, clean = false): string {
+  const picture = captureView(side, clean)
   if (!picture) throw new Error('The 3D view is not ready yet.')
   return picture
 }
+
+/** Time for the editor to draw a change just made to its state. */
+const nextFrames = () => new Promise<void>((resolve) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => requestAnimationFrame(() => resolve())) : resolve()))
 
 async function renderTool(input: Record<string, unknown>, ctx: AssistantContext): Promise<Block[] | string> {
   const style = String(input.style ?? '').trim()
   if (!style) throw new Error('style is required: say what the picture should look like.')
   if (ctx.renders >= MAX_RENDERS_PER_MESSAGE) return `Already made ${MAX_RENDERS_PER_MESSAGE} photoreal renders for this message. Each one costs money. Ask the user whether they want another.`
   ctx.renders++
-  return [{ type: 'text', text: RENDER_CAPTION }, image(await renderPhotoreal([view(1024)], style, ctx.password))]
+  // A picture of the model alone: nothing selected (a selection is drawn highlighted), and no drafting aids.
+  useStore.setState({ selectedWallId: null, selectedRoomId: null, selectedOpeningId: null, selectedObjectId: null, selectedLightId: null })
+  await nextFrames()
+  return [{ type: 'text', text: RENDER_CAPTION }, image(await renderPhotoreal([view(1024, true)], style, ctx.password))]
 }
 
 export async function runAssistantTool(name: string, input: Record<string, unknown>, ctx: AssistantContext): Promise<ToolOutcome> {

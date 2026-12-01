@@ -20,9 +20,16 @@ export function WalkRig() {
   const camera = useThree((s) => s.camera)
   const scene = useThree((s) => s.scene)
   const pose = useRef<{ x: number; z: number; yaw: number; pitch: number } | null>(null)
+  // Where the walk was asked to start (see walkFrom), or else the middle of a room, facing up the plan.
+  const asked = useStore((s) => s.walkStart)
+  const taken = useRef<typeof asked>(null)
   if (!pose.current) {
     const start = startPosition(detectRooms(useStore.getState().walls))
     pose.current = { x: start.x, z: start.z, yaw: 0, pitch: 0 }
+  }
+  if (asked && asked !== taken.current) {
+    taken.current = asked
+    pose.current = { ...asked, pitch: 0 }
   }
   const held = useRef({ keys: new Set<string>(), shift: false })
 

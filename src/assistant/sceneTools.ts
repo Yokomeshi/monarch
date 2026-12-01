@@ -4,6 +4,7 @@
 
 import { useStore } from '../store'
 import type { Material, RoomMaterials } from '../model/materials'
+import { pointInPolygon } from '../model/lights'
 import { LIBRARY, createObject, resizeObject, type ObjectKind } from '../model/objects'
 import { editOpening, openingAt, type Opening, type OpeningType } from '../model/openings'
 import { detectRooms } from '../model/rooms'
@@ -290,6 +291,32 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
     }
     store.setState({ sun })
     return sun.enabled ? `The sun is on: ${round(sun.hour)} h on day ${sun.day} of the year.` : 'The sun is off: plain daylight.'
+  },
+
+  set_view(input, store) {
+    const s = store.getState()
+    if (input.mode === 'inside') {
+      const [position, lookAt] = [point(input.position, 'position'), point(input.look_at, 'look_at')]
+      if (distance(position, lookAt) < 0.05) throw new Error('look_at must be a different point from position.')
+      const rooms = detectRooms(s.walls)
+      const room = rooms.findIndex((r) => pointInPolygon(position, r.outline))
+      if (room < 0) {
+        const centres = rooms.map((r, i) => `room ${i + 1} at ${at(r.centre)}`).join(', ')
+        throw new Error(`${at(position)} is not inside a room, so walls would block the view. ${centres ? `Stand inside one: ${centres}.` : 'There are no rooms yet.'}`)
+      }
+      s.walkFrom(position, lookAt)
+      return `Standing in room ${room + 1} at ${at(position)}, at eye height (1.6 m), facing ${at(lookAt)}. Ceilings and full-height walls are shown. The user can look around by dragging and walk with the arrow keys.`
+    }
+    if (input.mode === 'overview' || input.mode === 'top') {
+      if (s.tool !== 'none') s.setTool('none')
+      // Cut the walls low unless told otherwise: at full height they hide the rooms from outside.
+      const cutaway = input.mode === 'overview' && input.cutaway !== false
+      store.setState({ cutaway })
+      store.getState().setViewMode(input.mode === 'top' ? 'top' : '3d')
+      store.getState().frameModel()
+      return input.mode === 'top' ? 'Showing the plan from straight above.' : `Showing the whole model from outside, ${cutaway ? 'with the walls cut low so the rooms can be seen into' : 'with the walls at full height'}.`
+    }
+    throw new Error('mode must be "inside" (with position and look_at), "overview" or "top".')
   },
 }
 

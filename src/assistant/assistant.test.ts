@@ -40,8 +40,11 @@ describe('runAssistantTool', () => {
 
   it('renders the current view through fal, at most twice for one message', async () => {
     const ctx = context()
+    useStore.setState({ selectedWallId: 'some-wall' })
     const first = await runAssistantTool('render_photoreal', { style: 'oak floor' }, ctx)
+    expect(captureView).toHaveBeenLastCalledWith(1024, true) // without the grid and other drafting aids
     expect(renderPhotoreal).toHaveBeenCalledWith(['data:image/jpeg;base64,VIEW1024'], 'oak floor', 'pw')
+    expect(useStore.getState().selectedWallId).toBeNull() // a selection would be drawn highlighted in the picture
     expect(first.content).toEqual([{ type: 'text', text: RENDER_CAPTION }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'RENDER' } }])
     await runAssistantTool('render_photoreal', { style: 'b' }, ctx)
     expect((await runAssistantTool('render_photoreal', { style: 'c' }, ctx)).content).toContain('Already made 2')
