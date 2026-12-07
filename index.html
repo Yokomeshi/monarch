@@ -7,6 +7,56 @@
   </head>
   <body>
     <div id="root"></div>
+    <!--
+      Shows what went wrong when the app fails, where it would otherwise be a blank or frozen page.
+      It is a plain script in the page, not part of the app, so it still runs when the app's own
+      code cannot be loaded or read by the browser.
+    -->
+    <script>
+      ;(function () {
+        function show(text) {
+          var box = document.getElementById('crash')
+          if (!box) {
+            box = document.createElement('div')
+            box.id = 'crash'
+            box.setAttribute('role', 'alert')
+            box.style.cssText =
+              'position:fixed;left:12px;right:12px;top:12px;z-index:1000;padding:12px 44px 12px 14px;border-radius:8px;' +
+              'background:#3b1d1d;color:#ffd9d9;border:1px solid #a33;font:13px/1.5 system-ui,sans-serif;white-space:pre-wrap;max-height:40vh;overflow:auto'
+            var close = document.createElement('button')
+            close.textContent = '\u00d7'
+            close.setAttribute('aria-label', 'Dismiss')
+            close.style.cssText = 'position:absolute;right:10px;top:6px;border:0;background:none;color:inherit;font-size:20px;cursor:pointer'
+            close.onclick = function () { box.remove() }
+            box.appendChild(document.createElement('span'))
+            box.appendChild(close)
+            document.body.appendChild(box)
+          }
+          var lines = box.firstChild
+          // The same failure can be reported many times over, once per frame.
+          if (lines.textContent.indexOf(text) === -1 && lines.textContent.length < 4000) {
+            lines.textContent += (lines.textContent ? '\n' : 'Monarch hit an error. Copy this text when you report it:\n') + text
+          }
+        }
+        // Capturing, so that a script or stylesheet that fails to load is seen too: that error does not bubble.
+        window.addEventListener('error', function (e) {
+          var el = e.target
+          if (el && el !== window) {
+            if (el.tagName === 'SCRIPT' || el.tagName === 'LINK') show('Could not load ' + (el.src || el.href))
+            return
+          }
+          var where = e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''
+          show((e.message || 'Unknown error') + where)
+          if (/WebGL/i.test(e.message || '')) {
+            show('Your browser could not start 3D graphics (WebGL), which Monarch needs. Try another browser such as Chrome, or turn on hardware acceleration in this one.')
+          }
+        }, true)
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason
+          show('Unhandled: ' + (r && r.message ? r.message : String(r)))
+        })
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
