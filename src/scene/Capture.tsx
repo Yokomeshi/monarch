@@ -59,8 +59,13 @@ export function Capture() {
   const request = useStore((s) => s.captureRequest)
   const { gl, scene, camera, size } = useThree()
 
+  // The picture-taker asks for the scene and camera when a picture is wanted, not when it was set up.
+  // The camera is replaced when the view changes (a walk has its own), and a picture asked for at
+  // that moment must neither fail nor be taken with the old camera.
+  const current = useThree((s) => s.get)
   useEffect(() => {
     capturer = (side, clean) => {
+      const { gl, scene, camera } = current()
       const aids = scene.getObjectByName('drafting-aids')
       const background = scene.background
       if (clean) {
@@ -82,7 +87,7 @@ export function Capture() {
     return () => {
       capturer = null
     }
-  }, [gl, scene, camera])
+  }, [current])
 
   useEffect(() => {
     if (!request) return
