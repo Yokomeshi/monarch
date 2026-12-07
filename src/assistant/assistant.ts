@@ -55,7 +55,11 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       if (name === 'add_walls') useStore.getState().frameModel()
       return { content }
     }
-    if (name === 'look') return { content: [image(view(768))] }
+    if (name === 'look') {
+      // What was just changed (a wall, the camera) is drawn on the next frame: a picture taken sooner would miss it.
+      await nextFrames()
+      return { content: [image(view(768))] }
+    }
     if (name === 'render_photoreal') return { content: await renderTool(input, ctx) }
     if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx) }
     return { content: `Unknown tool: ${name}`, is_error: true }

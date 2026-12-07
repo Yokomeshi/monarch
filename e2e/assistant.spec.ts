@@ -43,7 +43,8 @@ test('the assistant builds a room in the editor, checks it, and its work can be 
   await message.fill('a 5 x 4 m room with a sofa')
   await message.press('Enter')
   // Bold is shown as bold, not as asterisks.
-  await expect(app.getByText('Built a 5 x 4 m room with a sofa.')).toBeVisible()
+  // Several rounds with the model and a picture of the 3D view: slow where the 3D is drawn in software.
+  await expect(app.getByText('Built a 5 x 4 m room with a sofa.')).toBeVisible({ timeout: 30_000 })
   await expect(app.locator('.assistant strong')).toHaveText('5 x 4 m')
 
   // The server was asked for the editor's set-up, and the tools ran on the real model.
@@ -63,7 +64,7 @@ test('the assistant builds a room in the editor, checks it, and its work can be 
   // A second message: the scene listing gives ids, and a wall moves with the walls joined to it.
   await message.fill('make the room a metre wider and paint the walls blue')
   await message.press('Enter')
-  await expect(app.getByText('Moved and painted.')).toBeVisible()
+  await expect(app.getByText('Moved and painted.')).toBeVisible({ timeout: 30_000 })
   expect(results(sent[4])[0].content).toContain('- room 1:')
   expect(results(sent[5])[0].content).toContain('2 joined walls stretched with it')
   expect(results(sent[5])[1].content).toContain('Painted 4 walls')
