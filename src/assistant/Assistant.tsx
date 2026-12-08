@@ -67,8 +67,10 @@ export function logOf(messages: Message[]): string {
             if (b.type === 'text') return b.text
             if (b.type === 'image') return '(picture)'
             if (b.type === 'tool_use') return `CALL ${b.name} ${JSON.stringify(b.input)}`
-            return `RESULT${b.is_error ? ' (error)' : ''} ${text(b.content)}`
+            if (b.type === 'tool_result') return `RESULT${b.is_error ? ' (error)' : ''} ${text(b.content)}`
+            return '' // the model's own reasoning, and any block not known here
           })
+          .filter(Boolean)
           .join('\n')
   return messages.map((m) => `--- ${m.role}\n${text(m.content)}`).join('\n')
 }
