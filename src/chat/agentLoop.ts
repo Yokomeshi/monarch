@@ -7,6 +7,7 @@ import { renderPhotoreal } from '../ai/renderClient'
 import { describeCamera, parseCamera } from './camera'
 import { sideBySide } from './compareImage'
 import { describeMaterial, parseMaterial, unknownTarget } from './material'
+import type { PlanWall } from './floorPlan'
 import { readFloorPlan } from './planImage'
 import { describeLength, formatFeetInches } from './units'
 import type { Measured, Viewport } from './viewport'
@@ -127,8 +128,11 @@ async function renderPhotorealTool(input: Record<string, unknown>, ctx: ToolCont
   ]
 }
 
-/** Reads the attached photo the input names as a floor plan: what was found as text, with a picture of it. */
-export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<ToolContext, 'photos' | 'plans'>): Promise<Block[] | string> {
+/**
+ * Reads the attached photo the input names as a floor plan: what was found as text, with a picture of it.
+ * The walls read are kept in `ctx.readings`, if it is there, under the photo's number. `howToBuild` replaces what the model is told to do with them.
+ */
+export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<ToolContext, 'photos' | 'plans'> & { readings?: Map<number, PlanWall[]> }, howToBuild?: string): Promise<Block[] | string> {
   const number = Number(input.photo)
   const url = ctx.plans[number - 1]
   if (!url) return `There is no photo ${input.photo}. ${ctx.photos.length} photo(s) have been attached.`
@@ -136,7 +140,8 @@ export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<To
   if (width !== undefined && depth !== undefined) throw new Error('Give overall_width_m or overall_depth_m, not both.')
   const metres = width ?? depth
   if (metres !== undefined && !(metres > 0)) throw new Error('The overall length must be a positive number of metres.')
-  const { text, overlay } = await readFloorPlan(url, metres === undefined ? undefined : { axis: width !== undefined ? 'width' : 'depth', metres })
+  const { text, overlay, plan } = await readFloorPlan(url, metres === undefined ? undefined : { axis: width !== undefined ? 'width' : 'depth', metres }, howToBuild)
+  if (plan) ctx.readings?.set(number, plan)
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },
@@ -199,6 +204,8 @@ export interface TurnResult {
   messages: Message[]
   /** The model was still calling tools when MAX_STEPS ran out. */
   stoppedEarly: boolean
+  /** Why the model's last reply ended, in the API's word: end_turn, max_tokens and so on. */
+  stopReason?: string
 }
 
 /** What a tool gives back to the model. */
@@ -241,7 +248,7 @@ export async function converse(
     messages = [...messages, { role: 'assistant', content: reply }]
     onProgress(messages)
     const calls = reply.filter((b): b is Block & { type: 'tool_use' } => b.type === 'tool_use')
-    if (body.stop_reason !== 'tool_use' || calls.length === 0) return { messages, stoppedEarly: false }
+    if (body.stop_reason !== 'tool_use' || calls.length === 0) return { messages, stoppedEarly: false, stopReason: body.stop_reason }
 
     const results: Block[] = []
     for (const call of calls) results.push({ type: 'tool_result', tool_use_id: call.id, ...(await run(call.name, call.input)) })

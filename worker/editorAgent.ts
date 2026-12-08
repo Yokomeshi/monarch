@@ -16,7 +16,7 @@ How to work:
 
 Plans and photos:
 - The user can attach images, numbered Photo 1, Photo 2 and so on.
-- For a floor plan, call read_floor_plan with its number and one real length (the plan's whole outer width or depth). If the plan shows no dimension, ask for one. Look at the picture it returns, then pass the walls to add_walls with their openings (kind "door" or "window"; treat a plain gap as a door) and add each furniture outline with add_furniture.
+- For a floor plan, call read_floor_plan with its number and one real length (the plan's whole outer width or depth). If the plan shows no dimension, ask for one. Look at the picture it returns and check it against the plan. Then call build_plan, which adds the walls it read: do not write them out yourself with add_walls. Tell it which openings are windows (thin lines drawn in the wall) and which wall numbers are not walls. Then add each furniture outline with add_furniture. Fix what is left by hand with the other tools, and tell the user what the reader got wrong.
 - For photos of the real place, look at them and match what you can see: wall colours with paint_walls, floors and ceilings with set_room_finish, and the furniture that is there. Say which things you matched and which you guessed. A photo does not give sizes, so never change the walls from a photo alone.
 
 Views:
@@ -97,6 +97,17 @@ export const EDITOR_TOOLS = [
       photo: { type: 'integer', description: 'Which attached photo is the plan: 1 is the first.' },
       overall_width_m: { type: 'number', description: "The plan's real outer width across the image, in metres." },
       overall_depth_m: { type: 'number', description: "The plan's real outer depth down the image, in metres. Give this or the width, not both." },
+    },
+    ['photo'],
+  ),
+  tool(
+    'build_plan',
+    'Adds the walls that read_floor_plan last read from a plan, with their openings, in one step. Call read_floor_plan with a real length first.',
+    {
+      photo: { type: 'integer', description: 'The photo number given to read_floor_plan.' },
+      windows: { type: 'array', items: { type: 'string' }, description: 'Ids of the openings that are windows, such as "3.1". Every other opening becomes a door.' },
+      leave_out: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the walls read that are not walls, and are not added.' },
+      height: { type: 'number', description: 'Metres. 2.7 if left out.' },
     },
     ['photo'],
   ),

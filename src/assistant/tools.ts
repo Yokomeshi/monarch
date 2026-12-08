@@ -3,6 +3,7 @@
 
 import { renderPhotoreal } from '../ai/renderClient'
 import { floorPlanTool, RENDER_CAPTION, type Block, type ToolOutcome } from '../chat/agentLoop'
+import type { PlanWall } from '../chat/floorPlan'
 import { captureView } from '../scene/Capture'
 import { useStore } from '../store'
 import { applySceneTool, SCENE_TOOL_NAMES } from './sceneTools'
@@ -16,6 +17,38 @@ export interface AssistantContext {
   plans: string[]
   /** Photoreal renders made for the message being answered. */
   renders: number
+  /** The walls last read from each plan, by photo number, for build_plan. */
+  readings: Map<number, PlanWall[]>
+}
+
+/** What read_floor_plan tells the model to do with the walls. Writing them all out again is slow, and a large plan does not fit in one reply. */
+const HOW_TO_BUILD =
+  'Do not write these walls out again. Call build_plan with this photo number: it adds every wall below, with its openings. Openings become doors unless you list their ids in windows. List wall numbers that are not walls in leave_out. The walls, for reference:'
+
+/** add_walls takes this many walls in one call. */
+const WALLS_AT_ONCE = 80
+
+/** Adds the walls last read from a plan to the model. */
+function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): string {
+  const plan = ctx.readings.get(Number(input.photo))
+  if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call read_floor_plan first, with overall_width_m or overall_depth_m.`)
+  const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+  const [windows, leaveOut] = [ids(input.windows), ids(input.leave_out)]
+  const walls = plan
+    .filter((w) => !leaveOut.includes(String(w.id)))
+    .map((w) => ({
+      start: w.start,
+      end: w.end,
+      thickness: Math.min(1, Math.max(0.03, w.thickness)),
+      openings: w.openings.map((o) => ({ kind: windows.includes(o.id) ? 'window' : 'door', position: o.position, width: o.width })),
+    }))
+  if (walls.length === 0) throw new Error('That leaves no walls to add.')
+  const reports: string[] = []
+  for (let i = 0; i < walls.length; i += WALLS_AT_ONCE) {
+    reports.push(applySceneTool('add_walls', { walls: walls.slice(i, i + WALLS_AT_ONCE), ...(input.height !== undefined && { height: input.height }) }))
+  }
+  useStore.getState().frameModel()
+  return reports.join(' ')
 }
 
 /** Each render is billed, so a model that is never satisfied is stopped after this many for one message. */
@@ -61,7 +94,8 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       return { content: [image(view(768))] }
     }
     if (name === 'render_photoreal') return { content: await renderTool(input, ctx) }
-    if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx) }
+    if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx, HOW_TO_BUILD) }
+    if (name === 'build_plan') return { content: buildPlan(input, ctx) }
     return { content: `Unknown tool: ${name}`, is_error: true }
   } catch (err) {
     return { content: err instanceof Error ? err.message : String(err), is_error: true }

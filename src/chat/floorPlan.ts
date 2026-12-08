@@ -123,8 +123,11 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
 
 const both = (m: number) => `${Number(m.toFixed(2))} m (${formatFeetInches(m)})`
 
-/** What the model is told about the reading. */
-export function describePlan(reading: PlanReading): string {
+/** How the chat page's model is told to build the walls it was given. */
+const PASS_TO_WALLS = 'Pass the last line, the walls, to walls(). Decide for each opening whether it is a "door" (a leaf is drawn), a "window" (glass is drawn) or an "opening" (a plain gap) and add kind to it.'
+
+/** What the model is told about the reading. `howToBuild` says what to do with the walls. */
+export function describePlan(reading: PlanReading, howToBuild = PASS_TO_WALLS): string {
   const { walls, extentPx, plan, size, furniture = [] } = reading
   if (walls.length === 0) {
     return 'No walls were found. This reader finds solid dark straight lines on a clean plan. It misses hollow (double-line), hatched and diagonal walls. Tell the user, and ask for the room sizes to build by hand instead.'
@@ -146,7 +149,7 @@ export function describePlan(reading: PlanReading): string {
           JSON.stringify(furniture),
         ]
       : []),
-    'Pass the last line, the walls, to walls(). Decide for each opening whether it is a "door" (a leaf is drawn), a "window" (glass is drawn) or an "opening" (a plain gap) and add kind to it.',
+    howToBuild,
     JSON.stringify(plan),
   ].join('\n')
 }

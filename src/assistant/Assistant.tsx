@@ -26,6 +26,7 @@ const TOOL_LABELS: Record<string, string> = {
   set_room_finish: 'Changing a floor or ceiling',
   set_sun: 'Setting the sun',
   read_floor_plan: 'Reading the floor plan',
+  build_plan: 'Building the walls from the plan',
   look: 'Checking the result',
   render_photoreal: 'Making a photoreal picture (about 20 seconds)',
 }
@@ -64,9 +65,19 @@ export function Assistant() {
   // Photos waiting to go with the next message: the usual size, and a larger one for reading floor plans.
   const [attached, setAttached] = useState<{ photo: string; plan: string }[]>([])
   const [enlarged, setEnlarged] = useState<string | null>(null)
-  const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0 }), [])
+  const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0, readings: new Map() }), [])
   const log = useRef<HTMLDivElement>(null)
   const shown = useMemo(() => messages.flatMap(lines), [messages])
+  // How long the step under way has taken. A reply that writes out a whole plan's walls can take a minute.
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    setSeconds(0)
+    if (!busy) return
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [busy, messages.length])
+  // After the user's message or a tool's result, the next thing awaited is the model's reply.
+  const status = messages.at(-1)?.role === 'assistant' ? 'Working' : 'Waiting for Claude'
 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight })
@@ -95,9 +106,12 @@ export function Assistant() {
     for (let attempt = 0; ; attempt++) {
       try {
         const conversation = { password: ctx.password, app: 'editor' as const, maxSteps: MAX_STEPS, runTool: (name: string, input: Record<string, unknown>) => runAssistantTool(name, input, ctx) }
-        const { messages: done, stoppedEarly } = await converse(messages, attached.length ? content : message, conversation, setMessages)
+        const { messages: done, stoppedEarly, stopReason } = await converse(messages, attached.length ? content : message, conversation, setMessages)
         setMessages(done)
         if (stoppedEarly) setError('Stopped after many steps. Send another message to continue.')
+        // A reply cut off for length, or an empty one, would otherwise end in silence.
+        else if (stopReason === 'max_tokens') setError('The reply was too long and was cut off. Ask for a smaller step.')
+        else if (lines(done[done.length - 1]).length === 0) setError(`Claude stopped without answering${stopReason ? ` (${stopReason})` : ''}. Send "continue" to carry on.`)
         break
       } catch (err) {
         if (err instanceof AgentError && err.status === 401 && attempt === 0) {
@@ -154,7 +168,7 @@ export function Assistant() {
               </p>
             ),
           )}
-          {busy && <p className="assistant-line from-tool">Working…</p>}
+          {busy && <p className="assistant-line from-tool">{status}… {seconds > 2 && `${seconds} s`}</p>}
           {error && (
             <p className="assistant-error" role="alert">
               {error}
