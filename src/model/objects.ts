@@ -14,7 +14,7 @@ export interface Size3 {
 
 export type CabinetKind = 'baseCabinet' | 'wallCabinet' | 'tallCabinet'
 
-export type ObjectKind = 'bed' | 'sofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | CabinetKind
+export type ObjectKind = 'bed' | 'sofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | 'bathtub' | 'shower' | 'toilet' | 'sink' | CabinetKind
 
 /** How a cabinet's front is divided. */
 export interface CabinetOptions {
@@ -75,6 +75,8 @@ interface Definition {
 }
 
 const WOOD = { color: '#a8773f', roughness: 0.6 }
+
+const PORCELAIN = { color: '#f2f1ec', roughness: 0.3 }
 
 const DOORS: CabinetOptions = { fronts: 'doors' }
 
@@ -263,6 +265,62 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
       const top = Math.min(0.04, 0.2 * H)
       const overhang = Math.min(0.02, D / 4)
       return [part(W, H - top, D - overhang, 0, 0, -overhang / 2), part(W, top, D, 0, H - top, 0, true)]
+    },
+  },
+  bathtub: {
+    name: 'Bathtub',
+    size: { width: 1.5, depth: 0.75, height: 0.55 },
+    ...PORCELAIN,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const rim = Math.min(0.08, W / 6, D / 6)
+      const floor = 0.3 * H
+      return [
+        part(W, floor, D, 0, 0, 0),
+        part(W, H - floor, rim, 0, floor, -(D - rim) / 2),
+        part(W, H - floor, rim, 0, floor, (D - rim) / 2),
+        part(rim, H - floor, D - 2 * rim, -(W - rim) / 2, floor, 0),
+        part(rim, H - floor, D - 2 * rim, (W - rim) / 2, floor, 0),
+      ]
+    },
+  },
+  shower: {
+    name: 'Shower',
+    size: { width: 0.9, depth: 0.9, height: 2 },
+    ...PORCELAIN,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const tray = Math.min(0.08, 0.1 * H)
+      const pipe = Math.min(0.04, W / 6, D / 6)
+      const head = Math.min(0.03, 0.05 * H)
+      return [
+        part(W, tray, D, 0, 0, 0),
+        part(pipe, H - tray, pipe, 0, tray, -(D - pipe) / 2, true),
+        part(0.25 * W, head, 0.25 * D, 0, H - head, -D / 2 + pipe + 0.125 * D, true),
+      ]
+    },
+  },
+  toilet: {
+    name: 'Toilet',
+    size: { width: 0.4, depth: 0.7, height: 0.8 },
+    ...PORCELAIN,
+    parts: ({ width: W, depth: D, height: H }) => [
+      // The tank at the back, the bowl in front of it, and the seat on the bowl.
+      part(W, H, 0.25 * D, 0, 0, -0.375 * D),
+      part(0.8 * W, 0.45 * H, 0.75 * D, 0, 0, 0.125 * D),
+      part(W, 0.06 * H, 0.75 * D, 0, 0.45 * H, 0.125 * D, true),
+    ],
+  },
+  sink: {
+    name: 'Sink',
+    size: { width: 0.6, depth: 0.5, height: 0.85 },
+    ...PORCELAIN,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const basin = Math.min(0.1, 0.15 * H)
+      const tap = Math.min(0.04, W / 6, D / 6)
+      return [
+        part(W, H - basin, D, 0, 0, 0),
+        part(0.75 * W, basin, 0.6 * D, 0, H - basin, 0.1 * D, true),
+        part(tap, basin, tap, 0, H - basin, -D / 2 + tap, true),
+      ]
     },
   },
   baseCabinet: cabinet('baseCabinet', 'Base cabinet', { width: 0.6, depth: 0.6, height: 0.9 }),

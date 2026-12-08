@@ -1,0 +1,177 @@
+// Walls traced on a floor plan by eye, made exact. The model looks at the plan and says roughly where
+// each wall runs. It can tell a wall from a bathtub, which the pixel reader (src/plan) cannot, but its
+// coordinates are a little off. So each traced wall is moved onto the line of ink drawn beside it.
+
+import { inkMask, type DetectedGap, type DetectedWall, type Raster } from '../plan/detectWalls'
+
+/** A wall or an opening as traced: [x1, y1, x2, y2] in pixels of the image. */
+export type Segment = [number, number, number, number]
+
+export interface TracedOpening {
+  kind: 'door' | 'window'
+  /** From one side of the opening to the other, along its wall. */
+  span: Segment
+}
+
+export interface Trace {
+  walls: DetectedWall[]
+  /** The openings placed on those walls, and what each is, in the same order. */
+  openings: DetectedGap[]
+  kinds: ('door' | 'window')[]
+  /** What could not be done as asked, for the model. */
+  notes: string[]
+  /** Breaks drawn in the walls where no opening was traced: each may be a door that was missed. */
+  unopened: Segment[]
+  /** Wall ends, [x, y], that meet no other wall: a room with one of these in its outline is not closed. */
+  loose: [number, number][]
+}
+
+/** A traced wall may be this far (px) to the side of the drawn line. */
+const SIDE_REACH = 12
+/** A traced end may be this far (px) from where the drawn line ends. */
+const END_REACH = 16
+/** Less ink than this share of a traced wall's length and no line was drawn there. */
+const MIN_COVERAGE = 0.35
+/** A row this much as inked as the most inked one in reach is taken if it is nearer. */
+const NEAR_ENOUGH = 0.7
+/** Rows beside the best one belong to the same stroke while they are this much as inked. */
+const SAME_STROKE = 0.6
+/** The thickness given to a wall with no drawn line to measure. */
+const UNDRAWN_THICKNESS = 6
+/** An opening may be traced this far (px) from its wall. */
+const OPENING_REACH = 30
+/** A break in a wall's ink at least this long (px) may be the opening traced over it. */
+const MIN_BREAK = 6
+
+/** A wall in one orientation: `a` runs along it, `c` across it. Ends are pixel edges. */
+interface Band {
+  across: boolean
+  a0: number
+  a1: number
+  c0: number
+  c1: number
+  /** The breaks in its ink, [from, to) along it. */
+  breaks: [number, number][]
+}
+
+const centre = (b: Band) => (b.c0 + b.c1) / 2
+
+/**
+ * The traced walls moved onto the ink, and the traced openings placed on them. Walls run straight across
+ * or straight down the image: a slanted one is straightened along its longer direction.
+ */
+export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpening[] = []): Trace {
+  const { width, height } = image
+  const ink = inkMask(image)
+  const notes: string[] = []
+
+  const bands = walls.map(([x1, y1, x2, y2], i): Band => {
+    const across = Math.abs(x2 - x1) >= Math.abs(y2 - y1)
+    const [limitA, limitC] = across ? [width, height] : [height, width]
+    const at = (a: number, c: number) => a >= 0 && c >= 0 && a < limitA && c < limitC && ink[across ? c * width + a : a * width + c] === 1
+    let [a0, a1] = (across ? [x1, x2] : [y1, y2]).map(Math.round).sort((p, q) => p - q)
+    const c = Math.round(across ? (y1 + y2) / 2 : (x1 + x2) / 2)
+    const coverage = (row: number) => {
+      let n = 0
+      for (let a = a0; a < a1; a++) if (at(a, row)) n++
+      return n / Math.max(1, a1 - a0)
+    }
+    // The nearest row that is about as inked as any in reach: a longer line a little further off, such as
+    // the edge of a bathtub beside a wall with a door in it, does not pull the wall away.
+    const rows = [c, ...Array.from({ length: SIDE_REACH }, (_, d) => [c - d - 1, c + d + 1]).flat()]
+    const most = Math.max(...rows.map(coverage))
+    const best = rows.find((row) => coverage(row) >= NEAR_ENOUGH * most)!
+    if (most < MIN_COVERAGE) {
+      notes.push(`wall ${i + 1} has no drawn line near it, so it is kept as traced`)
+      return { across, a0, a1, c0: c - UNDRAWN_THICKNESS / 2, c1: c + UNDRAWN_THICKNESS / 2, breaks: [] }
+    }
+    let [c0, c1] = [best, best + 1]
+    while (best - c0 < 40 && coverage(c0 - 1) >= SAME_STROKE * most) c0--
+    while (c1 - best < 40 && coverage(c1) >= SAME_STROKE * most) c1++
+    const mid = Math.floor((c0 + c1) / 2)
+    const inked = (a: number) => at(a, mid)
+    // Each end goes out to where the ink stops, or in to where it starts.
+    const settle = (end: number, out: -1 | 1) => {
+      const edge = (a: number) => (out === 1 ? a - 1 : a) // the pixel just inside an end
+      let a = end
+      if (inked(edge(a))) while (Math.abs(a - end) < END_REACH && inked(edge(a + out))) a += out
+      else {
+        while (Math.abs(a - end) < END_REACH && !inked(edge(a))) a -= out
+        if (!inked(edge(a))) a = end
+      }
+      return a
+    }
+    a0 = settle(a0, -1)
+    a1 = settle(a1, 1)
+    const breaks: [number, number][] = []
+    for (let a = a0; a < a1; a++) {
+      if (inked(a)) continue
+      const from = a
+      while (a < a1 && !inked(a)) a++
+      if (a - from >= MIN_BREAK) breaks.push([from, a])
+    }
+    return { across, a0, a1, c0, c1, breaks }
+  })
+
+  // An end that reaches a wall running the other way moves onto that wall's centre-line, so corners share a point.
+  const snapped = bands.map((b) => {
+    const snap = (a: number) => {
+      const hit = bands.find((o) => {
+        const reach = Math.max(SIDE_REACH, o.c1 - o.c0)
+        return o.across !== b.across && Math.abs(a - centre(o)) <= reach && centre(b) >= o.a0 - reach && centre(b) <= o.a1 + reach
+      })
+      return hit ? centre(hit) : a
+    }
+    return { ...b, a0: snap(b.a0), a1: snap(b.a1) }
+  })
+
+  const placed: DetectedGap[] = []
+  const kinds: ('door' | 'window')[] = []
+  openings.forEach(({ kind, span: [x1, y1, x2, y2] }, i) => {
+    const [mx, my] = [(x1 + x2) / 2, (y1 + y2) / 2]
+    let wall = -1
+    let nearest = OPENING_REACH
+    snapped.forEach((b, j) => {
+      const [a, c] = b.across ? [mx, my] : [my, mx]
+      const off = Math.abs(c - centre(b))
+      if (a >= b.a0 && a <= b.a1 && off < nearest) [wall, nearest] = [j, off]
+    })
+    if (wall < 0) return void notes.push(`opening ${i + 1} is not on a traced wall, so it is left out`)
+    const b = snapped[wall]
+    let [from, to] = (b.across ? [x1, x2] : [y1, y2]).sort((p, q) => p - q)
+    // A break drawn in the wall there is the opening itself, and exact.
+    const drawn = b.breaks.find(([p, q]) => Math.min(q, to) - Math.max(p, from) > 0)
+    if (drawn) [from, to] = drawn
+    from = Math.max(from, b.a0)
+    to = Math.min(to, b.a1)
+    if (to - from < MIN_BREAK) return void notes.push(`opening ${i + 1} has no width, so it is left out`)
+    placed.push({ wall, start: from - b.a0, end: to - b.a0 })
+    kinds.push(kind)
+  })
+
+  // Breaks are along the wall as first placed; openings are measured from its start after the corners were joined.
+  const unopened = snapped.flatMap((b, j) =>
+    b.breaks
+      .filter(([p, q]) => !placed.some((g) => g.wall === j && Math.min(q, g.end + b.a0) - Math.max(p, g.start + b.a0) > 0))
+      .map(([p, q]): Segment => (b.across ? [p, centre(b), q, centre(b)] : [centre(b), p, centre(b), q])),
+  )
+
+  // An end meets a wall running the other way if it lies on that wall's centre-line, within its length.
+  const loose = snapped.flatMap((b) =>
+    [b.a0, b.a1]
+      .filter((a) => !snapped.some((o) => o.across !== b.across && Math.abs(a - centre(o)) < 0.5 && centre(b) >= o.a0 - 0.5 && centre(b) <= o.a1 + 0.5))
+      .map((a): [number, number] => (b.across ? [a, centre(b)] : [centre(b), a])),
+  )
+
+  return {
+    loose,
+    unopened,
+    walls: snapped.map((b) => {
+      const [start, end] = [b.a0, b.a1].map((a) => (b.across ? { x: a, y: centre(b) } : { x: centre(b), y: a }))
+      return { start, end, thickness: b.c1 - b.c0 }
+    }),
+    openings: placed,
+    kinds,
+    notes,
+  }
+}

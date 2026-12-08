@@ -2,6 +2,13 @@
 // (worker/agent.ts picks this set-up when the browser sends app: 'editor'). The tools change the same
 // model the user edits by hand, and the browser runs them (src/assistant).
 
+/**
+ * The editor's assistant traces floor plans by eye, which is hard visual work, so it runs on a stronger model than
+ * the chat page's, at high effort (this model's own default is medium).
+ */
+export const EDITOR_MODEL = 'claude-opus-5-5'
+export const EDITOR_EFFORT = 'high'
+
 export const EDITOR_SYSTEM = `You are Monarch's assistant, inside a 3D editor for homes and interiors. The user sees a live 3D model beside this chat and can also edit it by hand: select a wall, drag furniture, change a colour. You change that same model with your tools. Every change you make is one the user can adjust or undo.
 
 How to work:
@@ -11,12 +18,16 @@ How to work:
 - Rooms are not made directly. A room is any closed loop of walls: walls close a loop when their ends meet at the same point.
 - To move a wall and keep the rooms closed, use move_wall: the walls joined to it stretch with it. Use update_wall to set exact ends, height, thickness or colour of one wall.
 - An opening sits on a wall at a distance from the wall's start to the opening's centre.
-- Furniture comes from a fixed library (bed, sofa, table, chair, desk, wardrobe, bookshelf, counter, and cabinets). Give it the real size the user states. Its position is the centre of the piece on the floor. If the user wants something the library does not have, pick the nearest kind, size it right, and say so.
+- Furniture comes from a fixed library (bed, sofa, table, chair, desk, wardrobe, bookshelf, counter, bathtub, shower, toilet, sink, and cabinets). The back of a piece is the side that goes against a wall: with rotation 0 it faces up the plan (toward -z), 90 the left, 180 down, 270 the right. Give it the real size the user states. Its position is the centre of the piece on the floor. If the user wants something the library does not have, pick the nearest kind, size it right, and say so.
 - When the user says "this" or "it", get_scene tells you what they have selected.
 
 Plans and photos:
 - The user can attach images, numbered Photo 1, Photo 2 and so on.
-- For a floor plan, call read_floor_plan with its number and one real length (the plan's whole outer width or depth). If the plan shows no dimension, ask for one. Look at the picture it returns and check it against the plan. Then call build_plan, which adds the walls it read: do not write them out yourself with add_walls. Tell it which openings are windows (thin lines drawn in the wall) and which wall numbers are not walls. Then add each furniture outline with add_furniture. Fix what is left by hand with the other tools, and tell the user what the reader got wrong.
+- For a floor plan, work in three steps.
+  1. Call read_floor_plan with the photo number and no length. It returns the plan with rulers along the top and left, in pixels of that picture, and candidate walls found by line weight, numbered, with their pixel coordinates. The candidates are rough: stairs, fixtures and cabinets are among them, and thin partitions are missing.
+  2. Call trace_plan with the walls you can see on the plan, each as [x1, y1, x2, y2] in pixels of the picture, read off the rulers. You decide what is a wall: the outer shell, every partition between rooms, closets and bathrooms. A short wall that ends in the open is a wall too, such as the stubs either side of a wide opening into a kitchen: trace it as far as it is drawn. Leave out stairs, elevators and shafts outside the home, fixtures, appliances, counters, furniture, door leaves and swing arcs, dimension lines and text. Reuse a candidate's coordinates where it is a real wall. Trace each wall as one segment straight through its doors and windows, from corner to corner, up to the wall it meets: a room gets a floor only when its walls close all the way round. The home's outer boundary must close too, so where it borders the stairs, an elevator or a shaft, trace the home's own wall along that edge even though you leave the stairs out. You need not be exact: each wall is moved onto the nearest drawn line. Give every door (a leaf with a swing arc, or a folding closet door) and window (thin lines inside a wall) as an opening, with a span from one side of it to the other along its wall. Give one real length: if the plan labels its whole outer width or depth pass that, and if it labels only room sizes (such as 26'-0\" x 17'-0\") pass room_length_m with between_walls, the numbers in your list of the two walls facing each other across the largest labelled room. Never guess an overall size. If the plan shows no dimension at all, ask for one.
+  3. Look at the picture trace_plan returns and compare it with the plan, room by room. If a wall is missing, misplaced or wrong, call trace_plan again with the whole corrected list. trace_plan also lists what looks unfinished: breaks with no opening, wall ends that meet nothing, and candidates you did not trace. Look at each one on the plan and trace again until every one is either fixed or is truly what the plan draws; kitchens and closets are where walls get missed. Only then stop and let the user review it, unless they already told you to build without asking: say in a few lines what you traced, what you left out and which label set the scale, and tell them they can click the picture to leave out walls, then say \"build\". When they say to build, call build_plan. Never write a plan's walls out with add_walls.
+- After build_plan, add the fixtures the plan draws in every bathroom and kitchen with add_furniture, without being asked: each bathtub, shower, toilet and sink, and a counter along each run of kitchen units. A room without them does not read as a bathroom or a kitchen. Place each where the plan draws it, at the size drawn, with its back to the wall it stands against, and keep it clear of the walls and doors. trace_plan says how to turn a point of the picture into metres. Add other furniture the plan draws only if the user wants it.
 - For photos of the real place, look at them and match what you can see: wall colours with paint_walls, floors and ceilings with set_room_finish, and the furniture that is there. Say which things you matched and which you guessed. A photo does not give sizes, so never change the walls from a photo alone.
 
 Views:
@@ -47,7 +58,7 @@ const SIZE = {
   height: { type: 'number', description: 'In metres.' },
   rotation: { type: 'number', description: 'Degrees counter-clockwise seen from above.' },
 }
-const KINDS = ['bed', 'sofa', 'table', 'chair', 'desk', 'wardrobe', 'bookshelf', 'counter', 'baseCabinet', 'wallCabinet', 'tallCabinet']
+const KINDS = ['bed', 'sofa', 'table', 'chair', 'desk', 'wardrobe', 'bookshelf', 'counter', 'bathtub', 'shower', 'toilet', 'sink', 'baseCabinet', 'wallCabinet', 'tallCabinet']
 const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []) => ({
   name,
   description,
@@ -92,20 +103,38 @@ export const EDITOR_TOOLS = [
   tool('set_sun', 'Turns the sun on or off and sets the time, for light and shadows.', { enabled: { type: 'boolean' }, hour: { type: 'number', description: '0 to 24. 12 is noon, 18 is early evening.' }, day: { type: 'integer', description: 'Day of the year, 1 to 365.' } }),
   tool(
     'read_floor_plan',
-    'Reads an attached floor plan image: finds its walls, the openings in them and furniture drawn as rectangles, in metres, with a picture of what it found. Works on clean plans with solid dark straight walls. It needs one real length.',
+    'Looks at an attached floor plan image: returns it with pixel rulers, and candidate walls found by line weight with their pixel coordinates. The first step before trace_plan. Call it with the photo number alone.',
     {
       photo: { type: 'integer', description: 'Which attached photo is the plan: 1 is the first.' },
       overall_width_m: { type: 'number', description: "The plan's real outer width across the image, in metres." },
       overall_depth_m: { type: 'number', description: "The plan's real outer depth down the image, in metres. Give this or the width, not both." },
+      room_length_m: { type: 'number', description: "A room's labelled size in metres: the clear distance between the facing sides of the two walls in between_walls. Use it in place of an overall length." },
+      between_walls: { type: 'array', items: { type: 'integer' }, description: 'With room_length_m: the numbers of two parallel walls on opposite sides of that room, from the picture of the last reading of this photo.' },
     },
     ['photo'],
   ),
   tool(
-    'build_plan',
-    'Adds the walls that read_floor_plan last read from a plan, with their openings, in one step. Call read_floor_plan with a real length first.',
+    'trace_plan',
+    'Places the walls and openings you traced over a plan: each wall is moved onto the nearest line drawn on the plan, so rough coordinates come out exact. Returns a picture of the result to check. Call read_floor_plan first for the picture with rulers. Each call replaces the trace before it.',
     {
       photo: { type: 'integer', description: 'The photo number given to read_floor_plan.' },
-      windows: { type: 'array', items: { type: 'string' }, description: 'Ids of the openings that are windows, such as "3.1". Every other opening becomes a door.' },
+      walls: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'Every wall as [x1, y1, x2, y2] in pixels of the picture, along its centre line, straight through its doors and windows. Walls run across or down the picture.' },
+      openings: {
+        type: 'array',
+        items: { type: 'object', properties: { kind: { type: 'string', enum: ['door', 'window'] }, span: { type: 'array', items: { type: 'number' }, description: '[x1, y1, x2, y2] from one side of the opening to the other, along its wall.' } }, required: ['kind', 'span'] },
+      },
+      room_length_m: { type: 'number', description: "A room's labelled size in metres: the clear distance between the two walls in between_walls." },
+      between_walls: { type: 'array', items: { type: 'integer' }, description: 'With room_length_m: the numbers, in your walls list (the first is 1), of two parallel walls on opposite sides of that room.' },
+      overall_width_m: { type: 'number', description: "The plan's real outer width across the picture, in metres." },
+      overall_depth_m: { type: 'number', description: "The plan's real outer depth down the picture, in metres." },
+    },
+    ['photo', 'walls'],
+  ),
+  tool(
+    'build_plan',
+    'Adds the walls last traced with trace_plan to the model, with their openings, in one step, less any the user left out.',
+    {
+      photo: { type: 'integer', description: 'The photo number given to read_floor_plan.' },
       leave_out: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the walls read that are not walls, and are not added.' },
       height: { type: 'number', description: 'Metres. 2.7 if left out.' },
     },

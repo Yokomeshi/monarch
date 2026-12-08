@@ -2,8 +2,12 @@
 // the ones that look at it, render it, or read an attached plan.
 
 import { renderPhotoreal } from '../ai/renderClient'
-import { floorPlanTool, RENDER_CAPTION, type Block, type ToolOutcome } from '../chat/agentLoop'
-import type { PlanWall } from '../chat/floorPlan'
+import { floorPlanTool, PLAN_CAPTION, RENDER_CAPTION, type Block, type PlanReadingKept, type ToolOutcome } from '../chat/agentLoop'
+import { clearDistancePx, extentOf } from '../chat/floorPlan'
+import { overlayScale, traceFloorPlan } from '../chat/planImage'
+import type { Segment, TracedOpening } from '../chat/tracePlan'
+import type { DetectedWall } from '../plan/detectWalls'
+import { detectRooms } from '../model/rooms'
 import { captureView } from '../scene/Capture'
 import { useStore } from '../store'
 import { applySceneTool, SCENE_TOOL_NAMES } from './sceneTools'
@@ -17,30 +21,105 @@ export interface AssistantContext {
   plans: string[]
   /** Photoreal renders made for the message being answered. */
   renders: number
-  /** The walls last read from each plan, by photo number, for build_plan. */
-  readings: Map<number, PlanWall[]>
+  /** The last reading of each plan, by photo number: for build_plan, and for setting the scale from a room's size. */
+  readings: Map<number, PlanReadingKept>
 }
 
-/** What read_floor_plan tells the model to do with the walls. Writing them all out again is slow, and a large plan does not fit in one reply. */
-const HOW_TO_BUILD =
-  'Do not write these walls out again. Call build_plan with this photo number: it adds every wall below, with its openings. Openings become doors unless you list their ids in windows. List wall numbers that are not walls in leave_out. The walls, for reference:'
+/** What read_floor_plan tells the model about the walls it found with a scale. */
+const HOW_TO_BUILD = 'These walls were found by line weight alone. The walls, for reference:'
+
+/** The walls of a reading as the model can name them: in pixels of the picture it was sent, which has rulers. */
+function candidates({ walls, size }: PlanReadingKept): string {
+  const k = overlayScale(size)
+  const px = (n: number) => Math.round(n * k)
+  return [
+    'These are only candidates, found by line weight: some are stairs or fixtures, and thin walls are missing. Trace the real walls yourself with trace_plan. Each candidate as [x1, y1, x2, y2] in pixels of the picture, to reuse where it is a real wall:',
+    ...walls.map((w, i) => `${i + 1}: [${px(w.start.x)}, ${px(w.start.y)}, ${px(w.end.x)}, ${px(w.end.y)}]`),
+  ].join('\n')
+}
+
+const segment = (v: unknown, what: string): Segment => {
+  const s = Array.isArray(v) ? v.map(Number) : []
+  if (s.length !== 4 || s.some((n) => !Number.isFinite(n))) throw new Error(`${what} must be [x1, y1, x2, y2] in pixels of the picture.`)
+  return s as Segment
+}
+
+/** Places the walls and openings the model traced over a plan, and keeps them as the plan's reading. */
+async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext): Promise<Block[] | string> {
+  const number = Number(input.photo)
+  const url = ctx.plans[number - 1]
+  if (!url) return `There is no photo ${input.photo}. ${ctx.photos.length} photo(s) have been attached.`
+  const walls = (Array.isArray(input.walls) ? input.walls : []).map((w, i) => segment(w, `walls[${i}]`))
+  if (walls.length === 0) throw new Error('walls is required: a list of [x1, y1, x2, y2].')
+  const openings = (Array.isArray(input.openings) ? (input.openings as Record<string, unknown>[]) : []).map(
+    (o, i): TracedOpening => ({ kind: o.kind === 'window' ? 'window' : 'door', span: segment(o.span, `openings[${i}].span`) }),
+  )
+  const [room, width, depth] = [input.room_length_m, input.overall_width_m, input.overall_depth_m].map((v) => (v === undefined ? undefined : Number(v)))
+  if ([room, width, depth].filter((v) => v !== undefined).length !== 1) throw new Error('Give exactly one real length: room_length_m with between_walls, overall_width_m or overall_depth_m.')
+  const metres = (room ?? width ?? depth)!
+  if (!(metres > 0)) throw new Error('The length must be a positive number of metres.')
+  const pair = (Array.isArray(input.between_walls) ? input.between_walls : []).map(Number)
+  const scaleOf = (placed: DetectedWall[]) => {
+    if (room === undefined) {
+      const e = extentOf(placed)
+      return metres / (width !== undefined ? e.x1 - e.x0 : e.y1 - e.y0)
+    }
+    const [a, b] = pair.map((n) => placed[n - 1])
+    const clear = a && b ? clearDistancePx(a, b) : undefined
+    if (!clear) throw new Error('between_walls must be the numbers, in your walls list (the first is 1), of two parallel walls on opposite sides of the room.')
+    return metres / clear
+  }
+  const { text, overlay, plan, walls: placed, size } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
+  const found = ctx.readings.get(number)?.candidates ?? []
+  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found })
+  // A candidate is traced if a wall lies along most of it.
+  const across = (w: DetectedWall) => w.start.y === w.end.y
+  const along = (w: DetectedWall) => (across(w) ? [w.start.x, w.end.x, w.start.y] : [w.start.y, w.end.y, w.start.x])
+  const k = overlayScale(size)
+  const untraced = found.filter((c) => {
+    const [c0, c1, cc] = along(c)
+    return !placed.some((w) => {
+      const [w0, w1, wc] = along(w)
+      return across(w) === across(c) && Math.abs(wc - cc) <= Math.max(8, w.thickness, c.thickness) && Math.min(c1, w1) - Math.max(c0, w0) >= (c1 - c0) / 2
+    })
+  })
+  const hint = untraced.length
+    ? `\nCandidates from read_floor_plan that no wall of yours lies along: ${untraced.map((c) => `[${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}]`).join(', ')}. Look at each on the plan. Add the ones that are walls (closets and small partitions are easy to miss) and ignore the rest.`
+    : ''
+  return [
+    { type: 'text', text: PLAN_CAPTION },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },
+    { type: 'text', text: text + hint },
+  ]
+}
+
+/** What trace_plan tells the model to do next. */
+const TRACED =
+  'These are your walls, moved onto the lines drawn on the plan, as the picture shows. Check the picture against the plan: if a wall is missing, misplaced or should not be there, call trace_plan again with the whole corrected list. When it is right, stop and let the user review it. When they say to build, call build_plan with this photo number. The walls, for reference:'
+
+/** A door read narrower than this (m) had its gap part hidden by the leaf drawn in it. */
+const MIN_DOOR = 0.7
 
 /** add_walls takes this many walls in one call. */
 const WALLS_AT_ONCE = 80
 
 /** Adds the walls last read from a plan to the model. */
 function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): string {
-  const plan = ctx.readings.get(Number(input.photo))
-  if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call read_floor_plan first, with overall_width_m or overall_depth_m.`)
+  const reading = ctx.readings.get(Number(input.photo))
+  const plan = reading?.plan
+  if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call trace_plan first.`)
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
   const [windows, leaveOut] = [ids(input.windows), ids(input.leave_out)]
   const walls = plan
-    .filter((w) => !leaveOut.includes(String(w.id)))
+    .filter((w) => !leaveOut.includes(String(w.id)) && !reading!.excluded.has(w.id))
     .map((w) => ({
       start: w.start,
       end: w.end,
       thickness: Math.min(1, Math.max(0.03, w.thickness)),
-      openings: w.openings.map((o) => ({ kind: windows.includes(o.id) ? 'window' : 'door', position: o.position, width: o.width })),
+      openings: w.openings.map((o) => {
+        const kind = o.kind ?? (windows.includes(o.id) ? 'window' : 'door')
+        return { kind, position: o.position, width: kind === 'door' ? Math.max(MIN_DOOR, o.width) : o.width }
+      }),
     }))
   if (walls.length === 0) throw new Error('That leaves no walls to add.')
   const reports: string[] = []
@@ -48,6 +127,10 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
     reports.push(applySceneTool('add_walls', { walls: walls.slice(i, i + WALLS_AT_ONCE), ...(input.height !== undefined && { height: input.height }) }))
   }
   useStore.getState().frameModel()
+  const rooms = detectRooms(useStore.getState().walls).length
+  reports.push(`The model now has ${rooms} closed room${rooms === 1 ? '' : 's'}. Only a closed room gets a floor: if the plan has more rooms than that, some walls do not meet. Find them with get_scene and join them with update_wall.`)
+  const byUser = [...reading!.excluded].sort((a, b) => a - b)
+  if (byUser.length) reports.push(`The user chose to leave out wall${byUser.length === 1 ? '' : 's'} ${byUser.join(', ')}.`)
   return reports.join(' ')
 }
 
@@ -94,7 +177,14 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       return { content: [image(view(768))] }
     }
     if (name === 'render_photoreal') return { content: await renderTool(input, ctx) }
-    if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx, HOW_TO_BUILD) }
+    if (name === 'read_floor_plan') {
+      const content = await floorPlanTool(input, ctx, HOW_TO_BUILD)
+      // Without a scale yet, the reading's own text asks for an overall length. A room's label does as well here.
+      const reading = ctx.readings.get(Number(input.photo))
+      if (reading) reading.candidates = reading.walls
+      return { content: Array.isArray(content) && reading ? [...content, { type: 'text', text: candidates(reading) }] : content }
+    }
+    if (name === 'trace_plan') return { content: await tracePlan(input, ctx) }
     if (name === 'build_plan') return { content: buildPlan(input, ctx) }
     return { content: `Unknown tool: ${name}`, is_error: true }
   } catch (err) {

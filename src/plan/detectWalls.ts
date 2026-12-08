@@ -65,7 +65,7 @@ const thickness = (b: Band) => b.c1 - b.c0
 const length = (b: Band) => b.a1 - b.a0
 
 /** 1 where the pixel, composited over white, is dark in every channel. */
-function inkMask({ width, height, data }: Raster): Uint8Array {
+export function inkMask({ width, height, data }: Raster): Uint8Array {
   const mask = new Uint8Array(width * height)
   for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
     const darkness = 255 - Math.max(data[p], data[p + 1], data[p + 2])
