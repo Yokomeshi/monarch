@@ -7,7 +7,7 @@
 // Anthropic's reply. The browser runs the tools Claude asks for (they act on its viewport) and
 // posts again with the results.
 
-import { EDITOR_SYSTEM, EDITOR_TOOLS } from './editorAgent.ts'
+import { EDITOR_EFFORT, EDITOR_MODEL, EDITOR_SYSTEM, EDITOR_TOOLS } from './editorAgent.ts'
 import { json, sameText } from './jev.ts'
 
 interface Env {
@@ -187,7 +187,7 @@ export async function agentRequest(request: Request, key: string): Promise<Respo
     upstream = await fetch(API_URL, {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system, tools, messages }),
+      body: JSON.stringify({ model: asked.editor ? EDITOR_MODEL : MODEL, max_tokens: MAX_TOKENS, ...(asked.editor && { output_config: { effort: EDITOR_EFFORT } }), system, tools, messages }),
     })
   } catch (err) {
     // The runtime's own words say why, which "could not reach" alone does not. The key is kept out of them.

@@ -2,6 +2,13 @@
 // (worker/agent.ts picks this set-up when the browser sends app: 'editor'). The tools change the same
 // model the user edits by hand, and the browser runs them (src/assistant).
 
+/**
+ * The editor's assistant traces floor plans by eye, which is hard visual work, so it runs on a stronger model than
+ * the chat page's, at high effort (this model's own default is medium).
+ */
+export const EDITOR_MODEL = 'claude-opus-5-5'
+export const EDITOR_EFFORT = 'high'
+
 export const EDITOR_SYSTEM = `You are Monarch's assistant, inside a 3D editor for homes and interiors. The user sees a live 3D model beside this chat and can also edit it by hand: select a wall, drag furniture, change a colour. You change that same model with your tools. Every change you make is one the user can adjust or undo.
 
 How to work:

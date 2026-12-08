@@ -264,7 +264,9 @@ export async function converse(
     const response = await fetch('agent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(password && { 'X-App-Password': password }) },
-      body: JSON.stringify({ ...(app && { app }), messages: withLatestScreenshotOnly(messages) }),
+      // The editor's model keeps its reasoning only while earlier messages are sent back unchanged, so its
+      // history goes whole. The chat page's is trimmed of old screenshots, as it always was.
+      body: JSON.stringify({ ...(app && { app }), messages: app ? messages : withLatestScreenshotOnly(messages) }),
     })
     const body = await response.json().catch(() => undefined) // not JSON, as from a static host's 404 page
     if (!response.ok) {
