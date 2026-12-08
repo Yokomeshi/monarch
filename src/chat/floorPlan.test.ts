@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Raster } from '../plan/detectWalls'
-import { describePlan, readPlan } from './floorPlan'
+import { clearDistancePx, describePlan, readPlan } from './floorPlan'
 
 /** A white page with black rectangles [x, y, width, height] painted on it. */
 function plan(width: number, height: number, ink: [number, number, number, number][]): Raster {
@@ -30,6 +30,18 @@ describe('readPlan', () => {
     expect(r.extentPx.depth).toBeCloseTo(700, -1)
     expect(r.plan).toBeUndefined()
     expect(r.metresPerPx).toBeUndefined()
+  })
+
+  it("takes its scale from a room's size: the clear distance between two facing walls", () => {
+    const first = readPlan(shell())
+    const down = first.walls.filter((w) => w.start.x === w.end.x)
+    const clear = clearDistancePx(down[0], down[1])!
+    expect(clear).toBeCloseTo(968, -1) // 1000 px outside, less two 16 px walls
+    expect(clearDistancePx(down[0], first.walls.find((w) => w.start.y === w.end.y)!)).toBeUndefined()
+    const r = readPlan(shell(), { metresPerPx: 9.68 / clear })
+    expect(r.size!.width).toBeCloseTo(10, 1)
+    expect(r.size!.depth).toBeCloseTo(7, 1)
+    expect(r.plan).toHaveLength(4)
   })
 
   it('gives walls in metres about the middle of the plan once a real width is given', () => {

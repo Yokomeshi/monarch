@@ -16,7 +16,7 @@ How to work:
 
 Plans and photos:
 - The user can attach images, numbered Photo 1, Photo 2 and so on.
-- For a floor plan, call read_floor_plan with its number and one real length (the plan's whole outer width or depth). If the plan shows no dimension, ask for one. Look at the picture it returns and check it against the plan. Then call build_plan, which adds the walls it read: do not write them out yourself with add_walls. Tell it which openings are windows (thin lines drawn in the wall) and which wall numbers are not walls. Then add each furniture outline with add_furniture. Fix what is left by hand with the other tools, and tell the user what the reader got wrong.
+- For a floor plan, call read_floor_plan with its number and one real length. If the plan labels its whole outer width or depth, pass that. If it labels only room sizes (such as 26'-0\" x 12'-0\"), do not guess the overall size: call read_floor_plan with no length first, find in its picture the two numbered walls that face each other across the largest labelled room, and call it again with room_length_m and between_walls. Say which label you used. If the plan shows no dimension at all, ask for one. Look at the picture it returns and check it against the plan. Then call build_plan, which adds the walls it read: do not write them out yourself with add_walls. Tell it which openings are windows (thin lines drawn in the wall) and which wall numbers are not walls. Then add each furniture outline with add_furniture. Fix what is left by hand with the other tools, and tell the user what the reader got wrong.
 - For photos of the real place, look at them and match what you can see: wall colours with paint_walls, floors and ceilings with set_room_finish, and the furniture that is there. Say which things you matched and which you guessed. A photo does not give sizes, so never change the walls from a photo alone.
 
 Views:
@@ -92,11 +92,13 @@ export const EDITOR_TOOLS = [
   tool('set_sun', 'Turns the sun on or off and sets the time, for light and shadows.', { enabled: { type: 'boolean' }, hour: { type: 'number', description: '0 to 24. 12 is noon, 18 is early evening.' }, day: { type: 'integer', description: 'Day of the year, 1 to 365.' } }),
   tool(
     'read_floor_plan',
-    'Reads an attached floor plan image: finds its walls, the openings in them and furniture drawn as rectangles, in metres, with a picture of what it found. Works on clean plans with solid dark straight walls. It needs one real length.',
+    'Reads an attached floor plan image: finds its walls, the openings in them and furniture drawn as rectangles, in metres, with a picture of what it found. Works on clean plans with solid dark straight walls. It needs one real length: an overall length, or room_length_m with between_walls. Without one you get numbered walls in pixels only.',
     {
       photo: { type: 'integer', description: 'Which attached photo is the plan: 1 is the first.' },
       overall_width_m: { type: 'number', description: "The plan's real outer width across the image, in metres." },
       overall_depth_m: { type: 'number', description: "The plan's real outer depth down the image, in metres. Give this or the width, not both." },
+      room_length_m: { type: 'number', description: "A room's labelled size in metres: the clear distance between the facing sides of the two walls in between_walls. Use it in place of an overall length." },
+      between_walls: { type: 'array', items: { type: 'integer' }, description: 'With room_length_m: the numbers of two parallel walls on opposite sides of that room, from the picture of the last reading of this photo.' },
     },
     ['photo'],
   ),

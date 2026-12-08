@@ -2,8 +2,7 @@
 // the ones that look at it, render it, or read an attached plan.
 
 import { renderPhotoreal } from '../ai/renderClient'
-import { floorPlanTool, RENDER_CAPTION, type Block, type ToolOutcome } from '../chat/agentLoop'
-import type { PlanWall } from '../chat/floorPlan'
+import { floorPlanTool, RENDER_CAPTION, type Block, type PlanReadingKept, type ToolOutcome } from '../chat/agentLoop'
 import { captureView } from '../scene/Capture'
 import { useStore } from '../store'
 import { applySceneTool, SCENE_TOOL_NAMES } from './sceneTools'
@@ -17,21 +16,24 @@ export interface AssistantContext {
   plans: string[]
   /** Photoreal renders made for the message being answered. */
   renders: number
-  /** The walls last read from each plan, by photo number, for build_plan. */
-  readings: Map<number, PlanWall[]>
+  /** The last reading of each plan, by photo number: for build_plan, and for setting the scale from a room's size. */
+  readings: Map<number, PlanReadingKept>
 }
 
 /** What read_floor_plan tells the model to do with the walls. Writing them all out again is slow, and a large plan does not fit in one reply. */
 const HOW_TO_BUILD =
   'Do not write these walls out again. Call build_plan with this photo number: it adds every wall below, with its openings. Openings become doors unless you list their ids in windows. List wall numbers that are not walls in leave_out. The walls, for reference:'
 
+const ROOM_LABEL_HINT =
+  "A room's labelled size sets the scale too: call read_floor_plan again with room_length_m and between_walls, the numbers of the two walls above that face each other across that room. Prefer the largest labelled room."
+
 /** add_walls takes this many walls in one call. */
 const WALLS_AT_ONCE = 80
 
 /** Adds the walls last read from a plan to the model. */
 function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): string {
-  const plan = ctx.readings.get(Number(input.photo))
-  if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call read_floor_plan first, with overall_width_m or overall_depth_m.`)
+  const plan = ctx.readings.get(Number(input.photo))?.plan
+  if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call read_floor_plan first, with a real length.`)
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
   const [windows, leaveOut] = [ids(input.windows), ids(input.leave_out)]
   const walls = plan
@@ -94,7 +96,12 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       return { content: [image(view(768))] }
     }
     if (name === 'render_photoreal') return { content: await renderTool(input, ctx) }
-    if (name === 'read_floor_plan') return { content: await floorPlanTool(input, ctx, HOW_TO_BUILD) }
+    if (name === 'read_floor_plan') {
+      const content = await floorPlanTool(input, ctx, HOW_TO_BUILD)
+      // Without a scale yet, the reading's own text asks for an overall length. A room's label does as well here.
+      const unscaled = Array.isArray(content) && !ctx.readings.get(Number(input.photo))?.plan
+      return { content: unscaled ? [...content, { type: 'text', text: ROOM_LABEL_HINT }] : content }
+    }
     if (name === 'build_plan') return { content: buildPlan(input, ctx) }
     return { content: `Unknown tool: ${name}`, is_error: true }
   } catch (err) {

@@ -7,10 +7,19 @@ import { openingGaps } from '../plan/suggestOpenings'
 import { detectOutlines, type OutlineBox } from './outlines'
 import { formatFeetInches } from './units'
 
-/** A real length on the plan: the whole plan's width (across the image) or depth (down it), outer face to outer face. */
-export interface Calibration {
-  axis: 'width' | 'depth'
-  metres: number
+/** The plan's scale: from the whole plan's real width (across the image) or depth (down it), outer face to outer face, or given outright. */
+export type Calibration = { axis: 'width' | 'depth'; metres: number } | { metresPerPx: number }
+
+/**
+ * The clear distance in pixels between the facing sides of two parallel walls, as a room's size is labelled on a plan.
+ * Undefined if the walls are not parallel or do not stand apart.
+ */
+export function clearDistancePx(a: DetectedWall, b: DetectedWall): number | undefined {
+  const across = (w: DetectedWall) => w.start.y === w.end.y
+  if (across(a) !== across(b)) return undefined
+  const apart = across(a) ? Math.abs(a.start.y - b.start.y) : Math.abs(a.start.x - b.start.x)
+  const clear = apart - (a.thickness + b.thickness) / 2
+  return clear > 0 ? clear : undefined
 }
 
 /** A gap in a wall wide enough for a door or window. Metres along the wall from its start. */
@@ -83,7 +92,11 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
   let found = first
   let extent = extentOf(first.walls)
   let metresPerPx: number | undefined
-  if (calibration) {
+  if (calibration && 'metresPerPx' in calibration) {
+    metresPerPx = calibration.metresPerPx
+    found = detectPlan(raster, detectOptions(metresPerPx))
+    if (found.walls.length > 0) extent = extentOf(found.walls)
+  } else if (calibration) {
     const along = (e: typeof extent) => (calibration.axis === 'width' ? e.x1 - e.x0 : e.y1 - e.y0)
     metresPerPx = calibration.metres / along(extent)
     found = detectPlan(raster, detectOptions(metresPerPx))

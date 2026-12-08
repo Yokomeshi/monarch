@@ -7,7 +7,8 @@ import { renderPhotoreal } from '../ai/renderClient'
 import { describeCamera, parseCamera } from './camera'
 import { sideBySide } from './compareImage'
 import { describeMaterial, parseMaterial, unknownTarget } from './material'
-import type { PlanWall } from './floorPlan'
+import type { DetectedWall } from '../plan/detectWalls'
+import { clearDistancePx, type Calibration, type PlanWall } from './floorPlan'
 import { readFloorPlan } from './planImage'
 import { describeLength, formatFeetInches } from './units'
 import type { Measured, Viewport } from './viewport'
@@ -73,6 +74,12 @@ export const COMPARE_CAPTION = 'Photoreal render on the left, the 3D scene now o
 /** Each render is billed, so a model that is never satisfied is stopped after this many for one message. */
 const MAX_RENDERS_PER_MESSAGE = 2
 
+/** The last reading of a plan: its walls in pixels, and in metres once the scale was known. */
+export interface PlanReadingKept {
+  plan?: PlanWall[]
+  walls: DetectedWall[]
+}
+
 /** What the tools need beyond their own input. It outlives one message, so photos and models made from them stay known. */
 export interface ToolContext {
   viewport: Viewport
@@ -131,8 +138,9 @@ async function renderPhotorealTool(input: Record<string, unknown>, ctx: ToolCont
 /**
  * Reads the attached photo the input names as a floor plan: what was found as text, with a picture of it.
  * The walls read are kept in `ctx.readings`, if it is there, under the photo's number. `howToBuild` replaces what the model is told to do with them.
+ * With readings kept, the scale can also come from a room's labelled size: room_length_m between two walls of the reading before.
  */
-export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<ToolContext, 'photos' | 'plans'> & { readings?: Map<number, PlanWall[]> }, howToBuild?: string): Promise<Block[] | string> {
+export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<ToolContext, 'photos' | 'plans'> & { readings?: Map<number, PlanReadingKept> }, howToBuild?: string): Promise<Block[] | string> {
   const number = Number(input.photo)
   const url = ctx.plans[number - 1]
   if (!url) return `There is no photo ${input.photo}. ${ctx.photos.length} photo(s) have been attached.`
@@ -140,8 +148,21 @@ export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<To
   if (width !== undefined && depth !== undefined) throw new Error('Give overall_width_m or overall_depth_m, not both.')
   const metres = width ?? depth
   if (metres !== undefined && !(metres > 0)) throw new Error('The overall length must be a positive number of metres.')
-  const { text, overlay, plan } = await readFloorPlan(url, metres === undefined ? undefined : { axis: width !== undefined ? 'width' : 'depth', metres }, howToBuild)
-  if (plan) ctx.readings?.set(number, plan)
+  let calibration: Calibration | undefined = metres === undefined ? undefined : { axis: width !== undefined ? 'width' : 'depth', metres }
+  if (input.room_length_m !== undefined) {
+    if (metres !== undefined) throw new Error('Give an overall length or room_length_m, not both.')
+    const room = Number(input.room_length_m)
+    if (!(room > 0)) throw new Error('room_length_m must be a positive number of metres.')
+    const before = ctx.readings?.get(number)
+    if (!before) throw new Error('Read the plan once without a length first, so the walls have numbers.')
+    const [a, b] = (Array.isArray(input.between_walls) ? input.between_walls : []).map((n) => before.walls[Number(n) - 1])
+    if (!a || !b) throw new Error('between_walls must be two wall numbers from the picture of the last reading, such as [3, 7].')
+    const clear = clearDistancePx(a, b)
+    if (!clear) throw new Error('Those two walls do not face each other. Pick two parallel walls on opposite sides of the room.')
+    calibration = { metresPerPx: room / clear }
+  }
+  const { text, overlay, plan, walls } = await readFloorPlan(url, calibration, howToBuild)
+  ctx.readings?.set(number, { plan, walls })
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },
