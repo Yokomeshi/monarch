@@ -97,6 +97,9 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
 const TRACED =
   'These are your walls, moved onto the lines drawn on the plan, as the picture shows. Check the picture against the plan: if a wall is missing, misplaced or should not be there, call trace_plan again with the whole corrected list. When it is right, stop and let the user review it. When they say to build, call build_plan with this photo number. The walls, for reference:'
 
+/** A door read narrower than this (m) had its gap part hidden by the leaf drawn in it. */
+const MIN_DOOR = 0.7
+
 /** add_walls takes this many walls in one call. */
 const WALLS_AT_ONCE = 80
 
@@ -113,7 +116,10 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
       start: w.start,
       end: w.end,
       thickness: Math.min(1, Math.max(0.03, w.thickness)),
-      openings: w.openings.map((o) => ({ kind: o.kind ?? (windows.includes(o.id) ? 'window' : 'door'), position: o.position, width: o.width })),
+      openings: w.openings.map((o) => {
+        const kind = o.kind ?? (windows.includes(o.id) ? 'window' : 'door')
+        return { kind, position: o.position, width: kind === 'door' ? Math.max(MIN_DOOR, o.width) : o.width }
+      }),
     }))
   if (walls.length === 0) throw new Error('That leaves no walls to add.')
   const reports: string[] = []

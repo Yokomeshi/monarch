@@ -91,6 +91,15 @@ describe('runAssistantTool', () => {
     expect(openings.map((o) => [o.type, o.width])).toEqual([['door', 0.9], ['window', 1.2]])
   })
 
+  it('gives a door read too narrow a width one can walk through', async () => {
+    const ctx = context()
+    await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 4 }, ctx)
+    const reading = ctx.readings.get(1)!
+    reading.plan = reading.plan!.map((w) => ({ ...w, openings: w.openings.map((o) => ({ ...o, width: 0.5 })) }))
+    await runAssistantTool('build_plan', { photo: 1, windows: ['1.2'] }, ctx)
+    expect(useStore.getState().openings.map((o) => [o.type, o.width])).toEqual([['door', 0.7], ['window', 0.5]])
+  })
+
   it("sets the scale from a room's labelled size between two walls of the reading before", async () => {
     const ctx = context()
     const room = { photo: 1, room_length_m: 4.84, between_walls: [1, 2] }

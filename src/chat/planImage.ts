@@ -2,7 +2,7 @@
 
 import { readRaster } from '../plan/readRaster'
 import type { DetectedWall, Raster } from '../plan/detectWalls'
-import { describePlan, inMetres, readPlan, type Calibration, type PlanReading, type PlanWall } from './floorPlan'
+import { describePlan, extentOf, inMetres, readPlan, type Calibration, type PlanReading, type PlanWall } from './floorPlan'
 import { snapTrace, type Segment, type TracedOpening } from './tracePlan'
 
 /** The picture sent back is shrunk to this many pixels on its longest side. */
@@ -56,9 +56,13 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
     ? `\nThe plan draws a break in a wall at each of these spans, where you gave no opening: ${missed.map((s) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. Look at each on the plan. If a door or window is there, add it with that span.`
     : ''
   const ends = trace.loose.length
-    ? `\nThese wall ends meet no other wall: ${trace.loose.map((p) => `[${p.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. A room with a loose end in its outline is not closed and gets no floor. Where the plan shows the wall reaching another, trace it up to that wall, and trace the wall it should reach if you left it out.`
+    ? `\nThese wall ends meet no other wall: ${trace.loose.map((p) => `[${p.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. A room with a loose end in its outline is not closed and gets no floor. Where the plan shows the wall reaching another, trace it up to that wall, and trace the wall it should reach if you left it out. Leave an end loose only where the plan draws the wall stopping in the open.`
     : ''
-  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks + ends)
+  // Where a point of the picture is in the model, for placing what the plan draws inside the rooms.
+  const extent = extentOf(trace.walls)
+  const n = (v: number) => Number(v.toFixed(4))
+  const where = `\nA point at pixel (px, py) of the picture is at x = px * ${n(metres * k)} - ${n(((extent.x0 + extent.x1) / 2) * metres)}, z = py * ${n(metres * k)} - ${n(((extent.y0 + extent.y1) / 2) * metres)} in metres.`
+  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks + ends + where)
 }
 
 /** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */
