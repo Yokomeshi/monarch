@@ -54,6 +54,12 @@ describe('snapTrace', () => {
     expect(snapTrace(PLAN, [[100, 390, 500, 390]], [{ kind: 'door', span: [270, 392, 310, 392] }]).unopened).toEqual([])
   })
 
+  it('lists the wall ends that meet no other wall', () => {
+    // The shell closes. The partition is traced far short of the bottom wall: its end moves along the ink, but not that far.
+    const { loose } = snapTrace(PLAN, [[100, 110, 500, 110], [110, 100, 110, 400], [100, 390, 500, 390], [490, 100, 490, 400], [300, 110, 300, 330]])
+    expect(loose).toEqual([[300, 346]])
+  })
+
   it('takes the line nearest the trace, not a longer one further off', () => {
     // A wall with a door gap (y 200..204, x 100..180 and 260..400), and an unbroken bathtub edge 8 px below it.
     const page2 = page(500, 300, [[100, 200, 80, 4], [260, 200, 140, 4], [100, 210, 300, 2]])

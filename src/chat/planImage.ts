@@ -55,7 +55,10 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
   const breaks = missed.length
     ? `\nThe plan draws a break in a wall at each of these spans, where you gave no opening: ${missed.map((s) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. Look at each on the plan. If a door or window is there, add it with that span.`
     : ''
-  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks)
+  const ends = trace.loose.length
+    ? `\nThese wall ends meet no other wall: ${trace.loose.map((p) => `[${p.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. A room with a loose end in its outline is not closed and gets no floor. Where the plan shows the wall reaching another, trace it up to that wall, and trace the wall it should reach if you left it out.`
+    : ''
+  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks + ends)
 }
 
 /** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */

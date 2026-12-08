@@ -176,9 +176,9 @@ export function Assistant() {
         <header>
           <span>Assistant</span>
           {messages.length > 0 && (
-            <button type="button" className="assistant-copy" onClick={() => void navigator.clipboard.writeText(logOf(messages))} title="Copy everything the assistant did, as text, to report a problem">
-              Copy log
-            </button>
+            <a className="assistant-copy" download="monarch-assistant-log.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(logOf(messages))}`} title="Save everything the assistant did, as a text file, to report a problem">
+              Save log
+            </a>
           )}
           <button type="button" onClick={() => setOpen(false)} aria-label="Close the assistant">
             ×

@@ -22,6 +22,8 @@ export interface Trace {
   notes: string[]
   /** Breaks drawn in the walls where no opening was traced: each may be a door that was missed. */
   unopened: Segment[]
+  /** Wall ends, [x, y], that meet no other wall: a room with one of these in its outline is not closed. */
+  loose: [number, number][]
 }
 
 /** A traced wall may be this far (px) to the side of the drawn line. */
@@ -154,7 +156,15 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
       .map(([p, q]): Segment => (b.across ? [p, centre(b), q, centre(b)] : [centre(b), p, centre(b), q])),
   )
 
+  // An end meets a wall running the other way if it lies on that wall's centre-line, within its length.
+  const loose = snapped.flatMap((b) =>
+    [b.a0, b.a1]
+      .filter((a) => !snapped.some((o) => o.across !== b.across && Math.abs(a - centre(o)) < 0.5 && centre(b) >= o.a0 - 0.5 && centre(b) <= o.a1 + 0.5))
+      .map((a): [number, number] => (b.across ? [a, centre(b)] : [centre(b), a])),
+  )
+
   return {
+    loose,
     unopened,
     walls: snapped.map((b) => {
       const [start, end] = [b.a0, b.a1].map((a) => (b.across ? { x: a, y: centre(b) } : { x: centre(b), y: a }))

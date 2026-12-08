@@ -7,6 +7,7 @@ import { clearDistancePx, extentOf } from '../chat/floorPlan'
 import { overlayScale, traceFloorPlan } from '../chat/planImage'
 import type { Segment, TracedOpening } from '../chat/tracePlan'
 import type { DetectedWall } from '../plan/detectWalls'
+import { detectRooms } from '../model/rooms'
 import { captureView } from '../scene/Capture'
 import { useStore } from '../store'
 import { applySceneTool, SCENE_TOOL_NAMES } from './sceneTools'
@@ -120,6 +121,8 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
     reports.push(applySceneTool('add_walls', { walls: walls.slice(i, i + WALLS_AT_ONCE), ...(input.height !== undefined && { height: input.height }) }))
   }
   useStore.getState().frameModel()
+  const rooms = detectRooms(useStore.getState().walls).length
+  reports.push(`The model now has ${rooms} closed room${rooms === 1 ? '' : 's'}. Only a closed room gets a floor: if the plan has more rooms than that, some walls do not meet. Find them with get_scene and join them with update_wall.`)
   const byUser = [...reading!.excluded].sort((a, b) => a - b)
   if (byUser.length) reports.push(`The user chose to leave out wall${byUser.length === 1 ? '' : 's'} ${byUser.join(', ')}.`)
   return reports.join(' ')
