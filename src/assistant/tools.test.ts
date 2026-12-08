@@ -7,7 +7,7 @@ import { SCENE_TOOL_NAMES } from './sceneTools'
 
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/png;base64,RENDER') }))
 vi.mock('../scene/Capture', () => ({ captureView: vi.fn((side: number) => `data:image/jpeg;base64,VIEW${side}`) }))
-vi.mock('../chat/planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS })) }))
+vi.mock('../chat/planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS, size: { width: 800, height: 600 } })) }))
 import { renderPhotoreal } from '../ai/renderClient'
 import { captureView } from '../scene/Capture'
 import { readFloorPlan } from '../chat/planImage'
@@ -78,10 +78,12 @@ describe('runAssistantTool', () => {
     const ctx = context()
     expect(await runAssistantTool('build_plan', { photo: 1 }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('read_floor_plan first') })
     await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 4 }, ctx)
+    ctx.readings.get(1)!.excluded.add(4) // the user clicked wall 4 in the picture
     const result = await runAssistantTool('build_plan', { photo: 1, windows: ['1.2'], leave_out: [5] }, ctx)
-    expect(result.content).toContain('Added 4 walls')
+    expect(result.content).toContain('Added 3 walls')
+    expect(result.content).toContain('The user chose to leave out wall 4.')
     const { walls, openings } = useStore.getState()
-    expect(walls.map((w) => w.thickness)).toEqual([0.2, 0.2, 0.2, 0.2])
+    expect(walls.map((w) => w.thickness)).toEqual([0.2, 0.2, 0.2])
     expect(openings.map((o) => [o.type, o.width])).toEqual([['door', 0.9], ['window', 1.2]])
   })
 
@@ -89,7 +91,7 @@ describe('runAssistantTool', () => {
     const ctx = context()
     const room = { photo: 1, room_length_m: 4.84, between_walls: [1, 2] }
     expect(await runAssistantTool('read_floor_plan', room, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('without a length first') })
-    vi.mocked(readFloorPlan).mockResolvedValueOnce({ text: 'Found 3 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', walls: PX_WALLS })
+    vi.mocked(readFloorPlan).mockResolvedValueOnce({ text: 'Found 3 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', walls: PX_WALLS, size: { width: 800, height: 600 } })
     const unscaled = await runAssistantTool('read_floor_plan', { photo: 1 }, ctx)
     expect(JSON.stringify(unscaled.content)).toContain('room_length_m')
     await runAssistantTool('read_floor_plan', room, ctx)

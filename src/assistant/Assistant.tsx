@@ -31,11 +31,13 @@ const TOOL_LABELS: Record<string, string> = {
   render_photoreal: 'Making a photoreal picture (about 20 seconds)',
 }
 
-type Line = { kind: 'user' | 'assistant' | 'tool'; text: string } | { kind: 'image'; src: string; alt: string }
+type Line = { kind: 'user' | 'assistant' | 'tool'; text: string } | { kind: 'image'; src: string; alt: string; plan?: number }
 
 /** What the panel shows for a message: what was said, a line for each tool used, and the pictures meant for the user. */
-function lines(message: Message): Line[] {
+function lines(message: Message, i: number, all: Message[]): Line[] {
   if (typeof message.content === 'string') return [{ kind: message.role, text: message.content }]
+  // The tool calls these results answer, to know which photo a plan reading is of.
+  const calls = all[i - 1]?.content
   return message.content.flatMap((b: Block): Line[] => {
     if (b.type === 'text' && b.text.trim()) return [{ kind: message.role, text: b.text }]
     if (b.type === 'tool_use') return [{ kind: 'tool', text: TOOL_LABELS[b.name] ?? 'Working' }]
@@ -44,7 +46,9 @@ function lines(message: Message): Line[] {
       const caption = b.content.find((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION))
       if (!caption || caption.type !== 'text') return []
       const alt = caption.text === RENDER_CAPTION ? 'Photoreal render of the view' : 'Floor plan with what was found'
-      return b.content.flatMap((c): Line[] => (c.type === 'image' ? [{ kind: 'image', src: `data:${c.source.media_type};base64,${c.source.data}`, alt }] : []))
+      const call = Array.isArray(calls) ? calls.find((c) => c.type === 'tool_use' && c.id === b.tool_use_id) : undefined
+      const plan = caption.text === PLAN_CAPTION && call?.type === 'tool_use' ? Number(call.input.photo) : undefined
+      return b.content.flatMap((c): Line[] => (c.type === 'image' ? [{ kind: 'image', src: `data:${c.source.media_type};base64,${c.source.data}`, alt, plan }] : []))
     }
     return []
   })
@@ -65,9 +69,14 @@ export function Assistant() {
   // Photos waiting to go with the next message: the usual size, and a larger one for reading floor plans.
   const [attached, setAttached] = useState<{ photo: string; plan: string }[]>([])
   const [enlarged, setEnlarged] = useState<string | null>(null)
+  // The plan picture whose walls are being reviewed, and a count that redraws it when a wall is clicked.
+  const [reviewing, setReviewing] = useState<{ src: string; photo: number } | null>(null)
+  const [, setClicks] = useState(0)
   const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0, readings: new Map() }), [])
   const log = useRef<HTMLDivElement>(null)
   const shown = useMemo(() => messages.flatMap(lines), [messages])
+  // Only the newest picture of a plan matches the walls kept from its last reading.
+  const newestPlan = [...shown].reverse().find((l) => l.kind === 'image' && l.plan !== undefined)
   // How long the step under way has taken. A reply that writes out a whole plan's walls can take a minute.
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -111,7 +120,7 @@ export function Assistant() {
         if (stoppedEarly) setError('Stopped after many steps. Send another message to continue.')
         // A reply cut off for length, or an empty one, would otherwise end in silence.
         else if (stopReason === 'max_tokens') setError('The reply was too long and was cut off. Ask for a smaller step.')
-        else if (lines(done[done.length - 1]).length === 0) setError(`Claude stopped without answering${stopReason ? ` (${stopReason})` : ''}. Send "continue" to carry on.`)
+        else if (lines(done[done.length - 1], done.length - 1, done).length === 0) setError(`Claude stopped without answering${stopReason ? ` (${stopReason})` : ''}. Send "continue" to carry on.`)
         break
       } catch (err) {
         if (err instanceof AgentError && err.status === 401 && attempt === 0) {
@@ -158,7 +167,12 @@ export function Assistant() {
             </p>
           )}
           {shown.map((l, i) =>
-            l.kind === 'image' ? (
+            l.kind === 'image' && l === newestPlan && ctx.readings.get(l.plan!)?.plan ? (
+              <button type="button" key={i} className="assistant-picture" onClick={() => setReviewing({ src: l.src, photo: l.plan! })} aria-label="Review the walls found">
+                <img src={l.src} alt={l.alt} />
+                <span>Click to review the walls{ctx.readings.get(l.plan!)!.excluded.size > 0 && ` · ${ctx.readings.get(l.plan!)!.excluded.size} left out`}</span>
+              </button>
+            ) : l.kind === 'image' ? (
               <button type="button" key={i} className="assistant-picture" onClick={() => setEnlarged(l.src)} aria-label={`Enlarge: ${l.alt}`}>
                 <img src={l.src} alt={l.alt} />
               </button>
@@ -222,6 +236,48 @@ export function Assistant() {
           </button>
         </form>
       </section>
+      {reviewing &&
+        (() => {
+          const { walls, size, excluded } = ctx.readings.get(reviewing.photo)!
+          return (
+            <div className="assistant-review" role="dialog" aria-label="Review the walls found">
+              <p>
+                Click a wall to leave it out of the model. {excluded.size} left out.
+                <button type="button" onClick={() => setReviewing(null)}>
+                  Done
+                </button>
+              </p>
+              <figure>
+                <img src={reviewing.src} alt="The plan with the walls found" />
+                <svg viewBox={`0 0 ${size.width} ${size.height}`} preserveAspectRatio="none">
+                  {walls.map(({ start, end, thickness }, i) => {
+                    // Wide enough to click, however thin the wall is drawn.
+                    const half = Math.max(thickness, 14) / 2
+                    const across = start.y === end.y
+                    const out = excluded.has(i + 1)
+                    return (
+                      <rect
+                        key={i}
+                        role="button"
+                        aria-label={`Wall ${i + 1}`}
+                        aria-pressed={out}
+                        className={out ? 'out' : undefined}
+                        x={across ? start.x : start.x - half}
+                        y={across ? start.y - half : start.y}
+                        width={across ? end.x - start.x : 2 * half}
+                        height={across ? 2 * half : end.y - start.y}
+                        onClick={() => {
+                          if (!excluded.delete(i + 1)) excluded.add(i + 1)
+                          setClicks((n) => n + 1)
+                        }}
+                      />
+                    )
+                  })}
+                </svg>
+              </figure>
+            </div>
+          )
+        })()}
       {enlarged && (
         <div className="assistant-enlarged" role="dialog" aria-label="Picture, enlarged">
           <img src={enlarged} alt="The picture, enlarged" />

@@ -22,7 +22,7 @@ export interface AssistantContext {
 
 /** What read_floor_plan tells the model to do with the walls. Writing them all out again is slow, and a large plan does not fit in one reply. */
 const HOW_TO_BUILD =
-  'Do not write these walls out again. Call build_plan with this photo number: it adds every wall below, with its openings. Openings become doors unless you list their ids in windows. List wall numbers that are not walls in leave_out. The walls, for reference:'
+  'Do not write these walls out again, and do not build yet: the user reviews the walls in the picture first (see your instructions). When they say to build, call build_plan with this photo number: it adds every wall below, with its openings. Openings become doors unless you list their ids in windows. List wall numbers that are not walls in leave_out. The walls, for reference:'
 
 const ROOM_LABEL_HINT =
   "A room's labelled size sets the scale too: call read_floor_plan again with room_length_m and between_walls, the numbers of the two walls above that face each other across that room. Prefer the largest labelled room."
@@ -32,12 +32,13 @@ const WALLS_AT_ONCE = 80
 
 /** Adds the walls last read from a plan to the model. */
 function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): string {
-  const plan = ctx.readings.get(Number(input.photo))?.plan
+  const reading = ctx.readings.get(Number(input.photo))
+  const plan = reading?.plan
   if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call read_floor_plan first, with a real length.`)
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
   const [windows, leaveOut] = [ids(input.windows), ids(input.leave_out)]
   const walls = plan
-    .filter((w) => !leaveOut.includes(String(w.id)))
+    .filter((w) => !leaveOut.includes(String(w.id)) && !reading!.excluded.has(w.id))
     .map((w) => ({
       start: w.start,
       end: w.end,
@@ -50,6 +51,8 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
     reports.push(applySceneTool('add_walls', { walls: walls.slice(i, i + WALLS_AT_ONCE), ...(input.height !== undefined && { height: input.height }) }))
   }
   useStore.getState().frameModel()
+  const byUser = [...reading!.excluded].sort((a, b) => a - b)
+  if (byUser.length) reports.push(`The user chose to leave out wall${byUser.length === 1 ? '' : 's'} ${byUser.join(', ')}.`)
   return reports.join(' ')
 }
 

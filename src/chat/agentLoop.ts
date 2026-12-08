@@ -78,6 +78,10 @@ const MAX_RENDERS_PER_MESSAGE = 2
 export interface PlanReadingKept {
   plan?: PlanWall[]
   walls: DetectedWall[]
+  /** The image as read, in pixels: what the walls' positions are measured in. */
+  size: { width: number; height: number }
+  /** Numbers of the walls the user chose to leave out when the plan is built. */
+  excluded: Set<number>
 }
 
 /** What the tools need beyond their own input. It outlives one message, so photos and models made from them stay known. */
@@ -161,8 +165,8 @@ export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<To
     if (!clear) throw new Error('Those two walls do not face each other. Pick two parallel walls on opposite sides of the room.')
     calibration = { metresPerPx: room / clear }
   }
-  const { text, overlay, plan, walls } = await readFloorPlan(url, calibration, howToBuild)
-  ctx.readings?.set(number, { plan, walls })
+  const { text, overlay, plan, walls, size } = await readFloorPlan(url, calibration, howToBuild)
+  ctx.readings?.set(number, { plan, walls, size, excluded: new Set() })
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },

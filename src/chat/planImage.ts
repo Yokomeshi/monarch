@@ -7,8 +7,8 @@ import { describePlan, readPlan, type Calibration, type PlanWall } from './floor
 /** The picture sent back is shrunk to this many pixels on its longest side. */
 const OVERLAY_SIDE = 1024
 
-/** Reads the plan at `url` and draws what was found on it. `text` is for the model, `overlay` a JPEG data: URL, `plan` the walls in metres once the scale is known, `walls` the same walls in pixels of the image as read. */
-export async function readFloorPlan(url: string, calibration?: Calibration, howToBuild?: string): Promise<{ text: string; overlay: string; plan?: PlanWall[]; walls: DetectedWall[] }> {
+/** Reads the plan at `url` and draws what was found on it. `text` is for the model, `overlay` a JPEG data: URL, `plan` the walls in metres once the scale is known, `walls` the same walls in pixels of the image as read, which is `size` pixels. */
+export async function readFloorPlan(url: string, calibration?: Calibration, howToBuild?: string): Promise<{ text: string; overlay: string; plan?: PlanWall[]; walls: DetectedWall[]; size: { width: number; height: number } }> {
   const { raster } = await readRaster(url)
   const reading = readPlan(raster, calibration)
 
@@ -73,5 +73,5 @@ export async function readFloorPlan(url: string, calibration?: Calibration, howT
   out.width = Math.round(canvas.width * shrink)
   out.height = Math.round(canvas.height * shrink)
   out.getContext('2d')!.drawImage(canvas, 0, 0, out.width, out.height)
-  return { text: describePlan(reading, howToBuild), overlay: out.toDataURL('image/jpeg', 0.85), plan: reading.plan, walls: reading.walls }
+  return { text: describePlan(reading, howToBuild), overlay: out.toDataURL('image/jpeg', 0.85), plan: reading.plan, walls: reading.walls, size: { width: raster.width, height: raster.height } }
 }

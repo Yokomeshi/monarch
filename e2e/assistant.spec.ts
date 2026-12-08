@@ -153,3 +153,45 @@ test('the assistant stands inside a room, and renders a clean picture of the mod
   await app.getByRole('button', { name: 'Enlarge: Photoreal render of the view' }).click()
   await expect(app.getByRole('dialog', { name: 'Picture, enlarged' })).toBeVisible()
 })
+
+test('the user reviews the walls read from a plan, and leaves one out before it is built', async ({ app }) => {
+  const sent: Sent[] = []
+  const reply = (call: number) => {
+    if (call === 0) return turn(tool('a', 'read_floor_plan', { photo: 1, overall_width_m: 9.2 }))
+    if (call === 1) return say('Found the walls. Click the picture to leave any out, then say build.')
+    if (call === 2) return turn(tool('b', 'build_plan', { photo: 1 }))
+    return say('Built.')
+  }
+  await app.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: reply(sent.length - 1) })
+  })
+
+  await app.getByRole('button', { name: 'Assistant' }).click()
+  await app.getByTestId('assistant-photo').setInputFiles('e2e/fixtures/plan.png')
+  await expect(app.getByAltText('Attached photo 1')).toBeVisible()
+  const message = app.getByLabel('Message to the assistant')
+  await message.fill('build this plan')
+  await message.press('Enter')
+  await expect(app.getByText('then say build')).toBeVisible({ timeout: 30_000 })
+  const found = Number(/Found (\d+) walls/.exec(JSON.stringify(results(sent[1])[0].content))![1])
+  expect(found).toBeGreaterThan(3)
+
+  // The picture opens the review. A click leaves a wall out, a second click puts it back.
+  await app.getByRole('button', { name: 'Review the walls found' }).click()
+  const review = app.getByRole('dialog', { name: 'Review the walls found' })
+  await expect(review.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(found)
+  await review.getByRole('button', { name: 'Wall 1', exact: true }).click()
+  await review.getByRole('button', { name: 'Wall 2', exact: true }).click()
+  await review.getByRole('button', { name: 'Wall 2', exact: true }).click()
+  await expect(review).toContainText('1 left out')
+  await review.getByRole('button', { name: 'Done' }).click()
+  await expect(app.getByText('1 left out')).toBeVisible()
+
+  await message.fill('build')
+  await message.press('Enter')
+  await expect(app.getByText('Built.')).toBeVisible({ timeout: 30_000 })
+  const built = results(sent[3])[0].content as string
+  expect(built).toContain(`Added ${found - 1} walls`)
+  expect(built).toContain('The user chose to leave out wall 1.')
+})

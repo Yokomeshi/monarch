@@ -24,3 +24,13 @@
 .assistant-enlarged div { position: absolute; right: 16px; top: 16px; display: flex; gap: 8px; }
 .assistant-enlarged a, .assistant-enlarged button { padding: 6px 14px; border: 0; border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
 .assistant-line strong { display: inline; font-weight: 700; }
+.assistant-picture span { display: block; padding: 4px 8px; color: var(--muted); font-size: 12px; text-align: left; }
+.assistant-review { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: rgba(10, 11, 13, 0.94); }
+.assistant-review p { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--text); }
+.assistant-review p button { padding: 6px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #05222b; font: inherit; font-weight: 600; cursor: pointer; }
+.assistant-review figure { position: relative; margin: 0; min-height: 0; }
+.assistant-review img { display: block; max-width: 100%; max-height: calc(100vh - 140px); }
+.assistant-review svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.assistant-review rect { fill: transparent; cursor: pointer; }
+.assistant-review rect:hover { fill: rgba(31, 111, 235, 0.35); }
+.assistant-review rect.out { fill: rgba(220, 40, 40, 0.8); }
