@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { photoDataUrl } from '../ai/falClient'
 import { AgentError, converse, PLAN_CAPTION, RENDER_CAPTION, type Block, type Message } from '../chat/agentLoop'
 import { useStore } from '../store'
-import { runAssistantTool, type AssistantContext } from './assistant'
+import { runAssistantTool, type AssistantContext } from './tools'
 import './assistant.css'
 
 /** Largest side of the copy of a photo kept for reading floor plans: the size the plan reader works at. */

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EDITOR_TOOLS } from '../../worker/editorAgent'
 import { RENDER_CAPTION } from '../chat/agentLoop'
 import { useStore } from '../store'
-import { runAssistantTool, type AssistantContext } from './assistant'
+import { runAssistantTool, type AssistantContext } from './tools'
 import { SCENE_TOOL_NAMES } from './sceneTools'
 
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/png;base64,RENDER') }))
