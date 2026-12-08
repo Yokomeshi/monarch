@@ -67,6 +67,16 @@ export function Assistant() {
   const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0 }), [])
   const log = useRef<HTMLDivElement>(null)
   const shown = useMemo(() => messages.flatMap(lines), [messages])
+  // How long the step under way has taken. A reply that writes out a whole plan's walls can take a minute.
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    setSeconds(0)
+    if (!busy) return
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [busy, messages.length])
+  // After the user's message or a tool's result, the next thing awaited is the model's reply.
+  const status = messages.at(-1)?.role === 'assistant' ? 'Working' : 'Waiting for Claude'
 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight })
@@ -154,7 +164,7 @@ export function Assistant() {
               </p>
             ),
           )}
-          {busy && <p className="assistant-line from-tool">Working…</p>}
+          {busy && <p className="assistant-line from-tool">{status}… {seconds > 2 && `${seconds} s`}</p>}
           {error && (
             <p className="assistant-error" role="alert">
               {error}
