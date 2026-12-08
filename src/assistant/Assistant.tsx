@@ -42,6 +42,8 @@ function lines(message: Message, i: number, all: Message[]): Line[] {
   return message.content.flatMap((b: Block): Line[] => {
     if (b.type === 'text' && b.text.trim()) return [{ kind: message.role, text: b.text }]
     if (b.type === 'tool_use') return [{ kind: 'tool', text: TOOL_LABELS[b.name] ?? 'Working' }]
+    // A tool that refused: the model usually tries again, but the user should see what went wrong.
+    if (b.type === 'tool_result' && b.is_error && typeof b.content === 'string') return [{ kind: 'tool', text: `Did not work: ${b.content}` }]
     // A render or a plan reading is for the user too. What `look` returns is only for the model.
     if (b.type === 'tool_result' && Array.isArray(b.content)) {
       const caption = b.content.find((c) => c.type === 'text' && (c.text === RENDER_CAPTION || c.text === PLAN_CAPTION))
@@ -53,6 +55,22 @@ function lines(message: Message, i: number, all: Message[]): Line[] {
     }
     return []
   })
+}
+
+/** The conversation as text, for reporting a problem: every tool call and what it returned, with pictures left out. */
+export function logOf(messages: Message[]): string {
+  const text = (content: string | Block[]): string =>
+    typeof content === 'string'
+      ? content
+      : content
+          .map((b) => {
+            if (b.type === 'text') return b.text
+            if (b.type === 'image') return '(picture)'
+            if (b.type === 'tool_use') return `CALL ${b.name} ${JSON.stringify(b.input)}`
+            return `RESULT${b.is_error ? ' (error)' : ''} ${text(b.content)}`
+          })
+          .join('\n')
+  return messages.map((m) => `--- ${m.role}\n${text(m.content)}`).join('\n')
 }
 
 /** The model writes **bold** even when asked not to, so it is shown as bold. */
@@ -157,6 +175,11 @@ export function Assistant() {
       <section className="assistant" aria-label="Assistant">
         <header>
           <span>Assistant</span>
+          {messages.length > 0 && (
+            <button type="button" className="assistant-copy" onClick={() => void navigator.clipboard.writeText(logOf(messages))} title="Copy everything the assistant did, as text, to report a problem">
+              Copy log
+            </button>
+          )}
           <button type="button" onClick={() => setOpen(false)} aria-label="Close the assistant">
             ×
           </button>

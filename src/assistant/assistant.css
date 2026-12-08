@@ -34,3 +34,4 @@
 .assistant-review rect { fill: transparent; cursor: pointer; }
 .assistant-review rect:hover { fill: rgba(31, 111, 235, 0.35); }
 .assistant-review rect.out { fill: rgba(220, 40, 40, 0.8); }
+.assistant header .assistant-copy { margin-left: auto; margin-right: 10px; font-size: 12px; text-decoration: underline; }
