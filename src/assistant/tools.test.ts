@@ -7,12 +7,21 @@ import { SCENE_TOOL_NAMES } from './sceneTools'
 
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/png;base64,RENDER') }))
 vi.mock('../scene/Capture', () => ({ captureView: vi.fn((side: number) => `data:image/jpeg;base64,VIEW${side}`) }))
-vi.mock('../chat/planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY' })) }))
+vi.mock('../chat/planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN })) }))
 import { renderPhotoreal } from '../ai/renderClient'
 import { captureView } from '../scene/Capture'
 import { readFloorPlan } from '../chat/planImage'
 
-const context = (): AssistantContext => ({ password: 'pw', photos: ['data:image/jpeg;base64,SMALL'], plans: ['data:image/jpeg;base64,LARGE'], renders: 0 })
+// A 4 x 3 m room, with a door and a window in its top wall.
+const PLAN = [
+  { id: 1, start: [-2, -1.5], end: [2, -1.5], thickness: 0.2, openings: [{ id: '1.1', position: 1, width: 0.9 }, { id: '1.2', position: 3, width: 1.2 }] },
+  { id: 2, start: [-2, 1.5], end: [2, 1.5], thickness: 0.2, openings: [] },
+  { id: 3, start: [-2, -1.5], end: [-2, 1.5], thickness: 0.2, openings: [] },
+  { id: 4, start: [2, -1.5], end: [2, 1.5], thickness: 0.2, openings: [] },
+  { id: 5, start: [0, 0], end: [1, 0], thickness: 0.2, openings: [] },
+]
+
+const context = (): AssistantContext => ({ password: 'pw', photos: ['data:image/jpeg;base64,SMALL'], plans: ['data:image/jpeg;base64,LARGE'], renders: 0, readings: new Map() })
 
 beforeEach(() => {
   useStore.setState({ walls: [], openings: [], objects: [] })
@@ -22,7 +31,7 @@ beforeEach(() => {
 describe('runAssistantTool', () => {
   it('has a tool in the browser for every tool the server offers the model, and no others', () => {
     const offered = EDITOR_TOOLS.map((t) => t.name).sort()
-    expect(offered).toEqual([...SCENE_TOOL_NAMES, 'look', 'render_photoreal', 'read_floor_plan'].sort())
+    expect(offered).toEqual([...SCENE_TOOL_NAMES, 'look', 'render_photoreal', 'read_floor_plan', 'build_plan'].sort())
   })
 
   it('changes the model, and reports a refusal as an error the model can act on', async () => {
@@ -54,7 +63,18 @@ describe('runAssistantTool', () => {
 
   it('reads the larger copy of an attached plan', async () => {
     const result = await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 10 }, context())
-    expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 })
+    expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 }, expect.stringContaining('build_plan'))
     expect((result.content as { type: string }[]).map((b) => b.type)).toEqual(['text', 'image', 'text'])
+  })
+
+  it('builds the walls it read from a plan, so the model does not write them out again', async () => {
+    const ctx = context()
+    expect(await runAssistantTool('build_plan', { photo: 1 }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('read_floor_plan first') })
+    await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 4 }, ctx)
+    const result = await runAssistantTool('build_plan', { photo: 1, windows: ['1.2'], leave_out: [5] }, ctx)
+    expect(result.content).toContain('Added 4 walls')
+    const { walls, openings } = useStore.getState()
+    expect(walls.map((w) => w.thickness)).toEqual([0.2, 0.2, 0.2, 0.2])
+    expect(openings.map((o) => [o.type, o.width])).toEqual([['door', 0.9], ['window', 1.2]])
   })
 })

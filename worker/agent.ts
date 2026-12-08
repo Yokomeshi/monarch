@@ -17,7 +17,7 @@ interface Env {
 
 const API_URL = 'https://api.anthropic.com/v1/messages'
 export const MODEL = 'claude-sonnet-5-5'
-const MAX_TOKENS = 8192
+const MAX_TOKENS = 16000
 /** Screenshots are sent back as images, so a long chat is large. Beyond this the chat should start over. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024
 

@@ -261,7 +261,7 @@ describe('sendMessage', () => {
       vi.mocked(readFloorPlan).mockClear()
       ask({ photo: 1, overall_width_m: 10 })
       const { messages } = await sendMessage([], 'x', withPlan())
-      expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 })
+      expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 }, undefined)
       expect(resultOf(messages, 2).content).toEqual([
         { type: 'text', text: PLAN_CAPTION },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'OVERLAY' } },
