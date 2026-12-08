@@ -46,7 +46,16 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
   const trace = snapTrace(raster, walls.map(scaled), openings.map((o) => ({ ...o, span: scaled(o.span) })))
   const reading = inMetres(trace.walls, trace.openings, scaleOf(trace.walls), [], trace.kinds)
   const notes = trace.notes.length ? `\nNot as traced: ${trace.notes.join('; ')}.` : ''
-  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes)
+  // A break the width of a door or window, with none given there, in pixels of the picture.
+  const metres = reading.metresPerPx!
+  const missed = trace.unopened.filter(([x1, y1, x2, y2]) => {
+    const wide = (Math.abs(x2 - x1) + Math.abs(y2 - y1)) * metres
+    return wide >= 0.5 && wide <= 2.5
+  })
+  const breaks = missed.length
+    ? `\nThe plan draws a break in a wall at each of these spans, where you gave no opening: ${missed.map((s) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. Look at each on the plan. If a door or window is there, add it with that span.`
+    : ''
+  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks)
 }
 
 /** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */

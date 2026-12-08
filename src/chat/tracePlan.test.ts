@@ -49,6 +49,17 @@ describe('snapTrace', () => {
     expect(kinds).toEqual(['door', 'window'])
   })
 
+  it('reports a break drawn in a wall where no opening was traced', () => {
+    expect(snapTrace(PLAN, [[100, 390, 500, 390]]).unopened).toEqual([[250, 390, 330, 390]])
+    expect(snapTrace(PLAN, [[100, 390, 500, 390]], [{ kind: 'door', span: [270, 392, 310, 392] }]).unopened).toEqual([])
+  })
+
+  it('takes the line nearest the trace, not a longer one further off', () => {
+    // A wall with a door gap (y 200..204, x 100..180 and 260..400), and an unbroken bathtub edge 8 px below it.
+    const page2 = page(500, 300, [[100, 200, 80, 4], [260, 200, 140, 4], [100, 210, 300, 2]])
+    expect(snapTrace(page2, [[100, 203, 400, 203]]).walls[0]).toMatchObject({ start: { x: 100, y: 202 }, thickness: 4 })
+  })
+
   it('keeps a wall with no line near it as traced, and says so, as it does an opening off every wall', () => {
     const { walls, notes } = snapTrace(PLAN, [[150, 250, 250, 250]], [{ kind: 'door', span: [400, 250, 440, 250] }])
     expect(walls[0]).toMatchObject({ start: { x: 150, y: 250 }, end: { x: 250, y: 250 } })

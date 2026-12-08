@@ -20,6 +20,8 @@ export interface Trace {
   kinds: ('door' | 'window')[]
   /** What could not be done as asked, for the model. */
   notes: string[]
+  /** Breaks drawn in the walls where no opening was traced: each may be a door that was missed. */
+  unopened: Segment[]
 }
 
 /** A traced wall may be this far (px) to the side of the drawn line. */
@@ -28,6 +30,8 @@ const SIDE_REACH = 12
 const END_REACH = 16
 /** Less ink than this share of a traced wall's length and no line was drawn there. */
 const MIN_COVERAGE = 0.35
+/** A row this much as inked as the most inked one in reach is taken if it is nearer. */
+const NEAR_ENOUGH = 0.7
 /** Rows beside the best one belong to the same stroke while they are this much as inked. */
 const SAME_STROKE = 0.6
 /** The thickness given to a wall with no drawn line to measure. */
@@ -70,10 +74,11 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
       for (let a = a0; a < a1; a++) if (at(a, row)) n++
       return n / Math.max(1, a1 - a0)
     }
-    // The most inked row near the traced one, the nearest of equals.
-    let best = c
-    for (let d = 1; d <= SIDE_REACH; d++) for (const row of [c - d, c + d]) if (coverage(row) > coverage(best)) best = row
-    const most = coverage(best)
+    // The nearest row that is about as inked as any in reach: a longer line a little further off, such as
+    // the edge of a bathtub beside a wall with a door in it, does not pull the wall away.
+    const rows = [c, ...Array.from({ length: SIDE_REACH }, (_, d) => [c - d - 1, c + d + 1]).flat()]
+    const most = Math.max(...rows.map(coverage))
+    const best = rows.find((row) => coverage(row) >= NEAR_ENOUGH * most)!
     if (most < MIN_COVERAGE) {
       notes.push(`wall ${i + 1} has no drawn line near it, so it is kept as traced`)
       return { across, a0, a1, c0: c - UNDRAWN_THICKNESS / 2, c1: c + UNDRAWN_THICKNESS / 2, breaks: [] }
@@ -142,7 +147,15 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
     kinds.push(kind)
   })
 
+  // Breaks are along the wall as first placed; openings are measured from its start after the corners were joined.
+  const unopened = snapped.flatMap((b, j) =>
+    b.breaks
+      .filter(([p, q]) => !placed.some((g) => g.wall === j && Math.min(q, g.end + b.a0) - Math.max(p, g.start + b.a0) > 0))
+      .map(([p, q]): Segment => (b.across ? [p, centre(b), q, centre(b)] : [centre(b), p, centre(b), q])),
+  )
+
   return {
+    unopened,
     walls: snapped.map((b) => {
       const [start, end] = [b.a0, b.a1].map((a) => (b.across ? { x: a, y: centre(b) } : { x: centre(b), y: a }))
       return { start, end, thickness: b.c1 - b.c0 }

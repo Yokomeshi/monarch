@@ -69,11 +69,26 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
     return metres / clear
   }
   const { text, overlay, plan, walls: placed, size } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
-  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set() })
+  const found = ctx.readings.get(number)?.candidates ?? []
+  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found })
+  // A candidate is traced if a wall lies along most of it.
+  const across = (w: DetectedWall) => w.start.y === w.end.y
+  const along = (w: DetectedWall) => (across(w) ? [w.start.x, w.end.x, w.start.y] : [w.start.y, w.end.y, w.start.x])
+  const k = overlayScale(size)
+  const untraced = found.filter((c) => {
+    const [c0, c1, cc] = along(c)
+    return !placed.some((w) => {
+      const [w0, w1, wc] = along(w)
+      return across(w) === across(c) && Math.abs(wc - cc) <= Math.max(8, w.thickness, c.thickness) && Math.min(c1, w1) - Math.max(c0, w0) >= (c1 - c0) / 2
+    })
+  })
+  const hint = untraced.length
+    ? `\nCandidates from read_floor_plan that no wall of yours lies along: ${untraced.map((c) => `[${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}]`).join(', ')}. Look at each on the plan. Add the ones that are walls (closets and small partitions are easy to miss) and ignore the rest.`
+    : ''
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },
-    { type: 'text', text },
+    { type: 'text', text: text + hint },
   ]
 }
 
@@ -157,6 +172,7 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       const content = await floorPlanTool(input, ctx, HOW_TO_BUILD)
       // Without a scale yet, the reading's own text asks for an overall length. A room's label does as well here.
       const reading = ctx.readings.get(Number(input.photo))
+      if (reading) reading.candidates = reading.walls
       return { content: Array.isArray(content) && reading ? [...content, { type: 'text', text: candidates(reading) }] : content }
     }
     if (name === 'trace_plan') return { content: await tracePlan(input, ctx) }

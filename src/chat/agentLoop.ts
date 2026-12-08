@@ -82,6 +82,8 @@ export interface PlanReadingKept {
   size: { width: number; height: number }
   /** Numbers of the walls the user chose to leave out when the plan is built. */
   excluded: Set<number>
+  /** The walls the pixel reader found, kept while the plan is traced by eye, to point out any not traced. */
+  candidates?: DetectedWall[]
 }
 
 /** What the tools need beyond their own input. It outlives one message, so photos and models made from them stay known. */
