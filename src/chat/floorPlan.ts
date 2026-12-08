@@ -27,6 +27,8 @@ export interface PlanOpening {
   id: string
   position: number
   width: number
+  /** What it is, where the plan was traced by eye. A reading by pixels alone cannot tell. */
+  kind?: 'door' | 'window'
 }
 
 /** A wall in metres. x runs right across the image, z runs down it, and (0, 0) is the middle of the plan. */
@@ -66,7 +68,7 @@ export interface PlanReading {
 const PROVISIONAL_SPAN_M = 20
 
 /** The outer edges of all the walls, in pixels. Walls here run straight across or straight down. */
-function extentOf(walls: DetectedWall[]) {
+export function extentOf(walls: DetectedWall[]) {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
   for (const { start, end, thickness } of walls) {
     const half = thickness / 2
@@ -105,33 +107,42 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
       metresPerPx = calibration.metres / along(extent)
     }
   }
-  const extentPx = { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 }
-  const reading: PlanReading = { walls: found.walls, outlines: [], openings: [], extentPx }
-  if (metresPerPx === undefined) return reading
+  if (metresPerPx === undefined) return { walls: found.walls, outlines: [], openings: [], extentPx: { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 } }
+  if (found.walls.length === 0) return { walls: [], outlines: [], openings: [], extentPx: { width: 0, depth: 0 } }
+  return inMetres(found.walls, openingGaps(found.gaps, metresPerPx), metresPerPx, detectOutlines(raster, found.walls, metresPerPx))
+}
 
-  const k = metresPerPx
+/** Walls and the openings in them, in pixels, as a reading in metres at `k` metres per pixel. `kinds` says what each opening is, if that is known. */
+export function inMetres(walls: DetectedWall[], openings: DetectedGap[], k: number, outlines: OutlineBox[] = [], kinds?: ('door' | 'window')[]): PlanReading {
+  const extent = extentOf(walls)
+  const extentPx = { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 }
   const [cx, cy] = [(extent.x0 + extent.x1) / 2, (extent.y0 + extent.y1) / 2]
   const at = (p: { x: number; y: number }): [number, number] => [mm((p.x - cx) * k), mm((p.y - cy) * k)]
-  reading.openings = openingGaps(found.gaps, k)
-  reading.metresPerPx = k
-  reading.size = { width: mm(extentPx.width * k), depth: mm(extentPx.depth * k) }
-  reading.outlines = detectOutlines(raster, found.walls, k)
-  reading.furniture = reading.outlines.map((b, i) => ({
-    id: `f${i + 1}`,
-    center: at({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }),
-    size: [mm((b.x1 - b.x0) * k), mm((b.y1 - b.y0) * k)],
-  }))
-  reading.plan = found.walls.map((w, i) => {
-    const mine = reading.openings.filter((g) => g.wall === i)
-    return {
+  return {
+    walls,
+    outlines,
+    openings,
+    extentPx,
+    metresPerPx: k,
+    size: { width: mm(extentPx.width * k), depth: mm(extentPx.depth * k) },
+    furniture: outlines.map((b, i) => ({
+      id: `f${i + 1}`,
+      center: at({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }),
+      size: [mm((b.x1 - b.x0) * k), mm((b.y1 - b.y0) * k)],
+    })),
+    plan: walls.map((w, i) => ({
       id: i + 1,
       start: at(w.start),
       end: at(w.end),
       thickness: mm(w.thickness * k),
-      openings: mine.map((g, j) => ({ id: `${i + 1}.${j + 1}`, position: mm(((g.start + g.end) / 2) * k), width: mm((g.end - g.start) * k) })),
-    }
-  })
-  return reading
+      openings: openings.flatMap((g, n) => (g.wall === i ? [{ g, n }] : [])).map(({ g, n }, j) => ({
+        id: `${i + 1}.${j + 1}`,
+        position: mm(((g.start + g.end) / 2) * k),
+        width: mm((g.end - g.start) * k),
+        ...(kinds && { kind: kinds[n] }),
+      })),
+    })),
+  }
 }
 
 const both = (m: number) => `${Number(m.toFixed(2))} m (${formatFeetInches(m)})`

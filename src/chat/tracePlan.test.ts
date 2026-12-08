@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import type { Raster } from '../plan/detectWalls'
+import { snapTrace } from './tracePlan'
+
+/** A white page with black rectangles [x, y, width, height] painted on it. */
+function page(width: number, height: number, ink: [number, number, number, number][]): Raster {
+  const data = new Uint8ClampedArray(width * height * 4).fill(255)
+  for (const [x0, y0, w, h] of ink) {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) data.set([20, 20, 20, 255], (y * width + x) * 4)
+  }
+  return { width, height, data }
+}
+
+// A room drawn 100..500 across and 100..400 down: a 20 px shell, with a door gap in the bottom wall (x 250..330),
+// a thin 4 px partition down the middle, and a bathtub drawn beside it that is not a wall.
+const PLAN = page(600, 500, [
+  [100, 100, 400, 20], // top
+  [100, 380, 150, 20], // bottom, left of the door
+  [330, 380, 170, 20], // bottom, right of the door
+  [100, 100, 20, 300], // left
+  [480, 100, 20, 300], // right
+  [298, 120, 4, 260], // partition
+  [320, 150, 60, 3], // bathtub
+])
+
+describe('snapTrace', () => {
+  it('moves roughly traced walls onto the lines drawn, and joins them at the corners', () => {
+    const { walls, notes } = snapTrace(PLAN, [
+      [95, 104, 505, 104], // top: off to one side, and too long
+      [116, 110, 116, 390], // left
+      [108, 395, 490, 395], // bottom, through the door
+      [306, 125, 306, 370], // partition: 6 px to the side, and short at both ends
+    ])
+    expect(notes).toEqual([])
+    expect(walls[0]).toEqual({ start: { x: 110, y: 110 }, end: { x: 500, y: 110 }, thickness: 20 })
+    expect(walls[1]).toEqual({ start: { x: 110, y: 110 }, end: { x: 110, y: 390 }, thickness: 20 })
+    expect(walls[2]).toMatchObject({ start: { x: 110, y: 390 }, thickness: 20 })
+    // The thin partition is a wall because it was traced, and ends on the walls it meets.
+    expect(walls[3]).toEqual({ start: { x: 300, y: 110 }, end: { x: 300, y: 390 }, thickness: 4 })
+  })
+
+  it('places an opening on the break drawn in its wall, whatever width was traced', () => {
+    const { walls, openings, kinds } = snapTrace(PLAN, [[100, 390, 500, 390]], [{ kind: 'door', span: [270, 392, 310, 392] }, { kind: 'window', span: [400, 385, 440, 385] }])
+    expect(walls[0].start.x).toBe(100)
+    expect(openings).toEqual([
+      { wall: 0, start: 150, end: 230 }, // the drawn gap, 250..330
+      { wall: 0, start: 300, end: 340 }, // no gap is drawn at a window: as traced
+    ])
+    expect(kinds).toEqual(['door', 'window'])
+  })
+
+  it('keeps a wall with no line near it as traced, and says so, as it does an opening off every wall', () => {
+    const { walls, notes } = snapTrace(PLAN, [[150, 250, 250, 250]], [{ kind: 'door', span: [400, 250, 440, 250] }])
+    expect(walls[0]).toMatchObject({ start: { x: 150, y: 250 }, end: { x: 250, y: 250 } })
+    expect(notes).toEqual(['wall 1 has no drawn line near it, so it is kept as traced', 'opening 1 is not on a traced wall, so it is left out'])
+  })
+})

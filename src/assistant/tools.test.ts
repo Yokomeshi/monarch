@@ -7,10 +7,13 @@ import { SCENE_TOOL_NAMES } from './sceneTools'
 
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/png;base64,RENDER') }))
 vi.mock('../scene/Capture', () => ({ captureView: vi.fn((side: number) => `data:image/jpeg;base64,VIEW${side}`) }))
-vi.mock('../chat/planImage', () => ({ readFloorPlan: vi.fn(async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS, size: { width: 800, height: 600 } })) }))
+vi.mock('../chat/planImage', () => {
+  const result = async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS, size: { width: 2048, height: 600 } })
+  return { readFloorPlan: vi.fn(result), traceFloorPlan: vi.fn(result), overlayScale: () => 0.5 }
+})
 import { renderPhotoreal } from '../ai/renderClient'
 import { captureView } from '../scene/Capture'
-import { readFloorPlan } from '../chat/planImage'
+import { readFloorPlan, traceFloorPlan } from '../chat/planImage'
 
 // A 4 x 3 m room, with a door and a window in its top wall.
 const PLAN = [
@@ -38,7 +41,7 @@ beforeEach(() => {
 describe('runAssistantTool', () => {
   it('has a tool in the browser for every tool the server offers the model, and no others', () => {
     const offered = EDITOR_TOOLS.map((t) => t.name).sort()
-    expect(offered).toEqual([...SCENE_TOOL_NAMES, 'look', 'render_photoreal', 'read_floor_plan', 'build_plan'].sort())
+    expect(offered).toEqual([...SCENE_TOOL_NAMES, 'look', 'render_photoreal', 'read_floor_plan', 'trace_plan', 'build_plan'].sort())
   })
 
   it('changes the model, and reports a refusal as an error the model can act on', async () => {
@@ -70,13 +73,14 @@ describe('runAssistantTool', () => {
 
   it('reads the larger copy of an attached plan', async () => {
     const result = await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 10 }, context())
-    expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 }, expect.stringContaining('build_plan'))
-    expect((result.content as { type: string }[]).map((b) => b.type)).toEqual(['text', 'image', 'text'])
+    expect(readFloorPlan).toHaveBeenCalledWith('data:image/jpeg;base64,LARGE', { axis: 'width', metres: 10 }, expect.any(String))
+    // With the candidates in pixels of the picture, which is half the size of the image as read.
+    expect((result.content as { type: string; text?: string }[]).at(-1)!.text).toContain('2: [300, 0, 300, 200]')
   })
 
   it('builds the walls it read from a plan, so the model does not write them out again', async () => {
     const ctx = context()
-    expect(await runAssistantTool('build_plan', { photo: 1 }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('read_floor_plan first') })
+    expect(await runAssistantTool('build_plan', { photo: 1 }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('trace_plan first') })
     await runAssistantTool('read_floor_plan', { photo: 1, overall_width_m: 4 }, ctx)
     ctx.readings.get(1)!.excluded.add(4) // the user clicked wall 4 in the picture
     const result = await runAssistantTool('build_plan', { photo: 1, windows: ['1.2'], leave_out: [5] }, ctx)
@@ -92,11 +96,24 @@ describe('runAssistantTool', () => {
     const room = { photo: 1, room_length_m: 4.84, between_walls: [1, 2] }
     expect(await runAssistantTool('read_floor_plan', room, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('without a length first') })
     vi.mocked(readFloorPlan).mockResolvedValueOnce({ text: 'Found 3 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', walls: PX_WALLS, size: { width: 800, height: 600 } })
-    const unscaled = await runAssistantTool('read_floor_plan', { photo: 1 }, ctx)
-    expect(JSON.stringify(unscaled.content)).toContain('room_length_m')
+    await runAssistantTool('read_floor_plan', { photo: 1 }, ctx)
     await runAssistantTool('read_floor_plan', room, ctx)
     expect(vi.mocked(readFloorPlan).mock.lastCall![1]).toEqual({ metresPerPx: 0.01 })
     expect(await runAssistantTool('read_floor_plan', { ...room, between_walls: [1, 3] }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('do not face each other') })
     expect(await runAssistantTool('read_floor_plan', { ...room, between_walls: [1, 9] }, ctx)).toMatchObject({ is_error: true })
+  })
+
+  it('places a traced plan, taking its scale from a room between two of the traced walls', async () => {
+    const ctx = context()
+    const trace = { photo: 1, walls: [[50, 0, 50, 200], [300, 0, 300, 200]], openings: [{ kind: 'window', span: [50, 40, 50, 80] }] }
+    expect(await runAssistantTool('trace_plan', trace, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('exactly one real length') })
+    expect(await runAssistantTool('trace_plan', { ...trace, walls: [[1, 2, 3]], overall_width_m: 9 }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('walls[0]') })
+    const result = await runAssistantTool('trace_plan', { ...trace, room_length_m: 4.84, between_walls: [1, 2] }, ctx)
+    expect((result.content as { type: string }[]).map((b) => b.type)).toEqual(['text', 'image', 'text'])
+    const [url, walls, openings, scaleOf] = vi.mocked(traceFloorPlan).mock.lastCall!
+    expect([url, walls, openings]).toEqual(['data:image/jpeg;base64,LARGE', trace.walls, [{ kind: 'window', span: [50, 40, 50, 80] }]])
+    expect(scaleOf(PX_WALLS)).toBeCloseTo(0.01) // 4.84 m over the 484 px clear between the walls as placed
+    expect(() => scaleOf([PX_WALLS[0], PX_WALLS[2]])).toThrow('two parallel walls')
+    expect(ctx.readings.get(1)!.plan).toBe(PLAN) // kept for the review and for build_plan
   })
 })

@@ -1,17 +1,56 @@
 // The browser side of reading a floor plan: the image's pixels in, and a picture of what was found out.
 
 import { readRaster } from '../plan/readRaster'
-import type { DetectedWall } from '../plan/detectWalls'
-import { describePlan, readPlan, type Calibration, type PlanWall } from './floorPlan'
+import type { DetectedWall, Raster } from '../plan/detectWalls'
+import { describePlan, inMetres, readPlan, type Calibration, type PlanReading, type PlanWall } from './floorPlan'
+import { snapTrace, type Segment, type TracedOpening } from './tracePlan'
 
 /** The picture sent back is shrunk to this many pixels on its longest side. */
 const OVERLAY_SIDE = 1024
 
-/** Reads the plan at `url` and draws what was found on it. `text` is for the model, `overlay` a JPEG data: URL, `plan` the walls in metres once the scale is known, `walls` the same walls in pixels of the image as read, which is `size` pixels. */
-export async function readFloorPlan(url: string, calibration?: Calibration, howToBuild?: string): Promise<{ text: string; overlay: string; plan?: PlanWall[]; walls: DetectedWall[]; size: { width: number; height: number } }> {
+/** What reading or tracing a plan gives: `text` for the model, `overlay` a JPEG data: URL, `plan` the walls in metres once the scale is known, `walls` the same walls in pixels of the image as read, which is `size` pixels. */
+export interface PlanResult {
+  text: string
+  overlay: string
+  plan?: PlanWall[]
+  walls: DetectedWall[]
+  size: { width: number; height: number }
+}
+
+/** How many pixels of the picture sent back there are to one pixel of an image this size as read. */
+export const overlayScale = (size: { width: number; height: number }) => Math.min(1, OVERLAY_SIDE / Math.max(size.width, size.height))
+
+const resultOf = async (url: string, raster: Raster, reading: PlanReading, text: string): Promise<PlanResult> => ({
+  text,
+  overlay: await picture(url, raster, reading),
+  plan: reading.plan,
+  walls: reading.walls,
+  size: { width: raster.width, height: raster.height },
+})
+
+/** Reads the plan at `url` and draws what was found on it. */
+export async function readFloorPlan(url: string, calibration?: Calibration, howToBuild?: string): Promise<PlanResult> {
   const { raster } = await readRaster(url)
   const reading = readPlan(raster, calibration)
+  return resultOf(url, raster, reading, describePlan(reading, howToBuild))
+}
 
+/**
+ * The plan at `url` with walls and openings traced by eye, in pixels of the picture sent back before: each wall is
+ * moved onto the line drawn beside it. `scaleOf` gives the metres per pixel of the image as read, from the walls once placed.
+ */
+export async function traceFloorPlan(url: string, walls: Segment[], openings: TracedOpening[], scaleOf: (walls: DetectedWall[]) => number, howToBuild?: string): Promise<PlanResult> {
+  const { raster } = await readRaster(url)
+  const k = 1 / overlayScale(raster)
+  const scaled = (s: Segment) => s.map((n) => n * k) as Segment
+  const trace = snapTrace(raster, walls.map(scaled), openings.map((o) => ({ ...o, span: scaled(o.span) })))
+  const reading = inMetres(trace.walls, trace.openings, scaleOf(trace.walls), [], trace.kinds)
+  const notes = trace.notes.length ? `\nNot as traced: ${trace.notes.join('; ')}.` : ''
+  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes)
+}
+
+/** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */
+async function picture(url: string, raster: Raster, reading: PlanReading): Promise<string> {
   const img = new Image()
   img.src = url
   await img.decode()
@@ -73,5 +112,20 @@ export async function readFloorPlan(url: string, calibration?: Calibration, howT
   out.width = Math.round(canvas.width * shrink)
   out.height = Math.round(canvas.height * shrink)
   out.getContext('2d')!.drawImage(canvas, 0, 0, out.width, out.height)
-  return { text: describePlan(reading, howToBuild), overlay: out.toDataURL('image/jpeg', 0.85), plan: reading.plan, walls: reading.walls, size: { width: raster.width, height: raster.height } }
+  // Rulers in the picture's own pixels, so that places on it can be named by their coordinates.
+  const g = out.getContext('2d')!
+  g.font = '11px sans-serif'
+  g.textBaseline = 'top'
+  for (const across of [true, false]) {
+    for (let at = 100; at < (across ? out.width : out.height); at += 100) {
+      g.fillStyle = 'rgba(200, 0, 120, 0.18)'
+      if (across) g.fillRect(at, 0, 1, out.height)
+      else g.fillRect(0, at, out.width, 1)
+      g.fillStyle = '#c80078'
+      g.textAlign = 'left'
+      if (across) g.fillText(String(at), at + 2, 1)
+      else g.fillText(String(at), 1, at + 2)
+    }
+  }
+  return out.toDataURL('image/jpeg', 0.85)
 }

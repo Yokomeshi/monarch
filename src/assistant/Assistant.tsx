@@ -26,6 +26,7 @@ const TOOL_LABELS: Record<string, string> = {
   set_room_finish: 'Changing a floor or ceiling',
   set_sun: 'Setting the sun',
   read_floor_plan: 'Reading the floor plan',
+  trace_plan: 'Tracing the walls on the plan',
   build_plan: 'Building the walls from the plan',
   look: 'Checking the result',
   render_photoreal: 'Making a photoreal picture (about 20 seconds)',

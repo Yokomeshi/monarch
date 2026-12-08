@@ -154,12 +154,15 @@ test('the assistant stands inside a room, and renders a clean picture of the mod
   await expect(app.getByRole('dialog', { name: 'Picture, enlarged' })).toBeVisible()
 })
 
-test('the user reviews the walls read from a plan, and leaves one out before it is built', async ({ app }) => {
+test('the assistant traces a plan, the user leaves a wall out in the review, and it is built', async ({ app }) => {
+  // fixtures/plan.png: outer walls through 40..960 x 40..760 px. Traced roughly, in pixels of the picture.
+  const TRACE = { photo: 1, walls: [[35, 50, 965, 50], [45, 45, 45, 760], [35, 745, 960, 745], [955, 40, 955, 765]], overall_width_m: 9.2 }
   const sent: Sent[] = []
   const reply = (call: number) => {
-    if (call === 0) return turn(tool('a', 'read_floor_plan', { photo: 1, overall_width_m: 9.2 }))
-    if (call === 1) return say('Found the walls. Click the picture to leave any out, then say build.')
-    if (call === 2) return turn(tool('b', 'build_plan', { photo: 1 }))
+    if (call === 0) return turn(tool('a', 'read_floor_plan', { photo: 1 }))
+    if (call === 1) return turn(tool('b', 'trace_plan', TRACE))
+    if (call === 2) return say('Traced the walls. Click the picture to leave any out, then say build.')
+    if (call === 3) return turn(tool('c', 'build_plan', { photo: 1 }))
     return say('Built.')
   }
   await app.route('**/agent', async (route) => {
@@ -174,13 +177,17 @@ test('the user reviews the walls read from a plan, and leaves one out before it 
   await message.fill('build this plan')
   await message.press('Enter')
   await expect(app.getByText('then say build')).toBeVisible({ timeout: 30_000 })
-  const found = Number(/Found (\d+) walls/.exec(JSON.stringify(results(sent[1])[0].content))![1])
-  expect(found).toBeGreaterThan(3)
+  // The first look gave candidate walls in pixels. The trace was moved onto the drawn walls and scaled.
+  expect(JSON.stringify(results(sent[1])[0].content)).toContain('1: [')
+  const traced = JSON.stringify(results(sent[2])[0].content)
+  expect(traced).toContain('Found 4 walls')
+  expect(traced).toContain('9.2 m')
+  expect(traced).not.toContain('Not as traced')
 
   // The picture opens the review. A click leaves a wall out, a second click puts it back.
   await app.getByRole('button', { name: 'Review the walls found' }).click()
   const review = app.getByRole('dialog', { name: 'Review the walls found' })
-  await expect(review.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(found)
+  await expect(review.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(4)
   await review.getByRole('button', { name: 'Wall 1', exact: true }).click()
   await review.getByRole('button', { name: 'Wall 2', exact: true }).click()
   await review.getByRole('button', { name: 'Wall 2', exact: true }).click()
@@ -191,7 +198,7 @@ test('the user reviews the walls read from a plan, and leaves one out before it 
   await message.fill('build')
   await message.press('Enter')
   await expect(app.getByText('Built.')).toBeVisible({ timeout: 30_000 })
-  const built = results(sent[3])[0].content as string
-  expect(built).toContain(`Added ${found - 1} walls`)
+  const built = results(sent[4])[0].content as string
+  expect(built).toContain('Added 3 walls')
   expect(built).toContain('The user chose to leave out wall 1.')
 })
