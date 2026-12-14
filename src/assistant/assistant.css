@@ -13,6 +13,10 @@
 .assistant-picture img { display: block; width: 100%; }
 .assistant-photos { display: flex; gap: 8px; padding: 8px 12px 0; }
 .assistant-photos button { padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
+.assistant-photos div { display: flex; flex-direction: column; gap: 4px; }
+.assistant-photos .assistant-pin { padding: 1px 0; border: 0; color: var(--muted); font: inherit; font-size: 11px; }
+.assistant-photos .assistant-pin[aria-pressed='true'] { color: var(--accent); }
+.assistant-pinning { margin: 0; padding: 6px 12px 0; color: var(--accent); font-size: 12px; }
 .assistant-photos img { display: block; width: 44px; height: 44px; object-fit: cover; border-radius: 5px; }
 .assistant form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
 .assistant textarea { flex: 1; min-width: 0; resize: none; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font: inherit; }

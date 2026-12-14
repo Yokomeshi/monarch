@@ -18,6 +18,8 @@ export function Walls() {
   const selectedWallId = useStore((s) => s.selectedWallId)
   const tool = useStore((s) => s.tool)
   const selectWall = useStore((s) => s.selectWall)
+  const alsoSelected = useStore((s) => s.alsoSelected)
+  const toggleSelected = useStore((s) => s.toggleSelected)
   const placeOpening = useStore((s) => s.placeOpening)
   // Walking shows the walls at full height.
   const cut = useStore((s) => (s.cutaway && s.tool !== 'walk' ? CUT_HEIGHT : null))
@@ -38,10 +40,10 @@ export function Walls() {
           footprint={footprints.get(w.id)!}
           openings={openingsByWall.get(w.id) ?? NO_OPENINGS}
           cut={cut}
-          selected={w.id === selectedWallId}
+          selected={w.id === selectedWallId || alsoSelected.includes(w.id)}
           onPick={
             tool === 'none'
-              ? () => selectWall(w.id)
+              ? (_, shift) => (shift ? toggleSelected(w.id) : selectWall(w.id))
               : tool === 'door' || tool === 'window'
                 ? (point) => placeOpening(w.id, distanceAlong(w, point))
                 : undefined
@@ -62,7 +64,7 @@ interface WallMeshProps {
   cut: number | null
   selected: boolean
   /** Called with the clicked point, in world metres. */
-  onPick?: (point: Vec2) => void
+  onPick?: (point: Vec2, shift: boolean) => void
 }
 
 /** How far along the wall's centreline a point is, from the wall's start. */
@@ -87,7 +89,7 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick }: WallMesh
     ? (e: ThreeEvent<MouseEvent>) => {
         if (e.delta > MAX_CLICK_DRAG_PX) return
         e.stopPropagation()
-        onPick({ x: e.point.x, z: e.point.z })
+        onPick({ x: e.point.x, z: e.point.z }, e.nativeEvent.shiftKey)
       }
     : undefined
 

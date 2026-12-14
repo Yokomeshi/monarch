@@ -1,5 +1,5 @@
 import { test as plain } from '@playwright/test'
-import { colourAt, expect, test } from './helpers'
+import { click, colourAt, drawRoom, expect, test, topView } from './helpers'
 
 // The model is replaced by a script of replies. Everything else is real: the editor, its store,
 // the 3D view and the picture of it.
@@ -204,4 +204,30 @@ test('the assistant traces a plan, the user leaves a wall out in the review, and
   const built = results(sent[5])[0].content as string
   expect(built).toContain('Added 3 walls')
   expect(built).toContain('The user chose to leave out wall 1.')
+})
+
+test('a photo is pinned to the room it shows by clicking that room', async ({ app }) => {
+  const sent: Sent[] = []
+  await app.route('**/agent', async (route) => {
+    sent.push(route.request().postDataJSON())
+    await route.fulfill({ json: say('Matched the room.') })
+  })
+  await app.getByRole('button', { name: 'Assistant' }).click()
+  await app.getByTestId('assistant-photo').setInputFiles('e2e/fixtures/green-tile.png')
+  await expect(app.getByAltText('Attached photo 1')).toBeVisible()
+  // With no room in the model there is nothing to pin a photo to.
+  await expect(app.getByRole('button', { name: 'Pin' })).toHaveCount(0)
+
+  await drawRoom(app)
+  const at = await topView(app)
+  await app.getByRole('button', { name: 'Pin' }).click()
+  await expect(app.getByText('Click the floor of the room photo 1 shows.')).toBeVisible()
+  await click(app, at(-2, -1))
+  await expect(app.getByRole('button', { name: 'Pinned' })).toBeVisible()
+
+  const message = app.getByLabel('Message to the assistant')
+  await message.fill('match this room to the photo')
+  await message.press('Enter')
+  await expect(app.getByText('Matched the room.')).toBeVisible({ timeout: 30_000 })
+  expect(JSON.stringify(sent[0].messages[0].content)).toContain('Photo 1, taken in room 1:')
 })

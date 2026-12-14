@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { photoDataUrl } from '../ai/falClient'
 import { AgentError, converse, PLAN_CAPTION, RENDER_CAPTION, type Block, type Message } from '../chat/agentLoop'
+import { detectRooms } from '../model/rooms'
+import type { Vec2 } from '../model/walls'
 import { useStore } from '../store'
 import { runAssistantTool, type AssistantContext } from './tools'
 import './assistant.css'
@@ -81,6 +83,21 @@ function rich(text: string): ReactNode {
 }
 
 /** The assistant: a chat that edits the same model as the editor's own tools. */
+/** A photo waiting to go with the next message: the usual size, a larger one for reading floor plans, and the centre of the room it was pinned to. */
+interface Attached {
+  photo: string
+  plan: string
+  room?: Vec2
+}
+
+/** How a pinned photo is introduced to the model: by the number get_scene gives the room. */
+function pinnedTo(room: Vec2 | undefined): string {
+  if (!room) return ''
+  const rooms = detectRooms(useStore.getState().walls)
+  const nearest = rooms.reduce((best, r, i) => (Math.hypot(r.centre.x - room.x, r.centre.z - room.z) < Math.hypot(rooms[best].centre.x - room.x, rooms[best].centre.z - room.z) ? i : best), 0)
+  return rooms.length ? `, taken in room ${nearest + 1}` : ''
+}
+
 export function Assistant() {
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
@@ -88,7 +105,21 @@ export function Assistant() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Photos waiting to go with the next message: the usual size, and a larger one for reading floor plans.
-  const [attached, setAttached] = useState<{ photo: string; plan: string }[]>([])
+  const [attached, setAttached] = useState<Attached[]>([])
+  // The attached photo waiting for the user to click the room it shows.
+  const [pinning, setPinning] = useState<number | null>(null)
+  const walls = useStore((s) => s.walls)
+  const hasRooms = useMemo(() => detectRooms(walls).length > 0, [walls])
+  useEffect(() => {
+    if (pinning === null) return
+    useStore.getState().selectRoom(null)
+    return useStore.subscribe((s) => {
+      const room = s.selectedRoomId && detectRooms(s.walls).find((r) => r.id === s.selectedRoomId)
+      if (!room) return
+      setAttached((photos) => photos.map((a, i) => (i === pinning ? { ...a, room: room.centre } : a)))
+      setPinning(null)
+    })
+  }, [pinning])
   const [enlarged, setEnlarged] = useState<string | null>(null)
   // The plan picture whose walls are being reviewed, and a count that redraws it when a wall is clicked.
   const [reviewing, setReviewing] = useState<{ src: string; photo: number } | null>(null)
@@ -119,8 +150,8 @@ export function Assistant() {
     // Each photo is numbered, so the model can say which one it means.
     const first = ctx.photos.length
     const content: Block[] = [
-      ...attached.flatMap(({ photo }, i): Block[] => [
-        { type: 'text', text: `Photo ${first + i + 1}:` },
+      ...attached.flatMap(({ photo, room }, i): Block[] => [
+        { type: 'text', text: `Photo ${first + i + 1}${pinnedTo(room)}:` },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo.split(',')[1] ?? '' } },
       ]),
       { type: 'text', text: message },
@@ -217,13 +248,28 @@ export function Assistant() {
         </div>
         {attached.length > 0 && (
           <div className="assistant-photos">
-            {attached.map(({ photo }, i) => (
-              <button type="button" key={i} title="Remove this photo" onClick={() => setAttached(attached.filter((_, j) => j !== i))}>
-                <img src={photo} alt={`Attached photo ${i + 1}`} />
-              </button>
+            {attached.map(({ photo, room }, i) => (
+              <div key={i}>
+                <button
+                  type="button"
+                  title="Remove this photo"
+                  onClick={() => {
+                    setPinning(null)
+                    setAttached(attached.filter((_, j) => j !== i))
+                  }}
+                >
+                  <img src={photo} alt={`Attached photo ${i + 1}`} />
+                </button>
+                {hasRooms && (
+                  <button type="button" className="assistant-pin" aria-pressed={pinning === i} title="Say which room this photo shows" onClick={() => setPinning(pinning === i ? null : i)}>
+                    {pinning === i ? 'Click a room' : room ? 'Pinned' : 'Pin'}
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}
+        {pinning !== null && <p className="assistant-pinning">Click the floor of the room photo {pinning + 1} shows.</p>}
         <form
           onSubmit={(e) => {
             e.preventDefault()
