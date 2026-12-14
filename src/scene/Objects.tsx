@@ -19,6 +19,7 @@ const SNAP_DISTANCE = 0.25
 export function Objects() {
   const objects = useStore((s) => s.objects)
   const selectedObjectId = useStore((s) => s.selectedObjectId)
+  const alsoSelected = useStore((s) => s.alsoSelected)
   const tool = useStore((s) => s.tool)
   const placeObject = useStore((s) => s.placeObject)
   const clashes = useClashes()
@@ -28,7 +29,7 @@ export function Objects() {
   return (
     <group>
       {objects.map((o) => (
-        <ObjectModel key={o.id} object={o} selected={o.id === selectedObjectId} clashing={clashing.has(o.id)} interactive={tool === 'none'} />
+        <ObjectModel key={o.id} object={o} selected={o.id === selectedObjectId || alsoSelected.includes(o.id)} clashing={clashing.has(o.id)} interactive={tool === 'none'} />
       ))}
       {tool === 'object' && (
         // Invisible, so a click anywhere on the ground places the piece.
@@ -75,6 +76,8 @@ function ObjectModel({ object, selected, clashing, interactive }: ObjectModelPro
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0) return
     e.stopPropagation()
+    // Shift-click adds the piece to the selection, or takes it out, and does not drag it.
+    if (e.nativeEvent.shiftKey) return useStore.getState().toggleSelected(object.id)
     selectObject(object.id)
     const hit = groundPoint(e)
     if (!hit) return

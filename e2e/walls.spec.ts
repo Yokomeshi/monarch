@@ -125,6 +125,24 @@ test('defaults apply to all walls, and Delete removes the selected wall', async 
   await expect(heading(app, 'New walls')).toBeVisible()
 })
 
+test('Shift-click selects more walls, and Delete removes them together', async ({ app }) => {
+  await drawRoom(app)
+  const at = await topView(app)
+  await click(app, at(3, 0))
+  await expect(heading(app, 'Selected wall')).toBeVisible()
+  await app.keyboard.down('Shift')
+  await click(app, at(-3, 0))
+  await click(app, at(0, 2))
+  await click(app, at(0, 2)) // a second Shift-click takes it out again
+  await app.keyboard.up('Shift')
+  await expect(app.getByRole('button', { name: 'Delete all 2 selected' })).toBeVisible()
+
+  await app.keyboard.press('Delete')
+  await expect(count(app)).toHaveText('2')
+  await app.getByRole('button', { name: 'Undo' }).click()
+  await expect(count(app)).toHaveText('4')
+})
+
 test('Backspace while typing in a field edits the text, not the wall', async ({ app }) => {
   await drawRoom(app)
   const at = await topView(app)

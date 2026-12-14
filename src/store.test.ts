@@ -107,6 +107,31 @@ describe('wall editing', () => {
     expect(store().selectedWallId).toBeNull()
   })
 
+  it('Shift-click selects several walls and pieces of furniture, and they are deleted together', () => {
+    const [a, b] = drawL()
+    store().startPlacingObject('sofa')
+    store().placeObject({ x: 2, z: -1 })
+    const [sofa] = store().objects
+    store().selectObject(null)
+    store().toggleSelected(a.id) // with nothing selected, it selects
+    expect(store()).toMatchObject({ selectedWallId: a.id, selectedObjectId: null, alsoSelected: [] })
+    store().toggleSelected(b.id)
+    store().toggleSelected(sofa.id)
+    expect(store().alsoSelected).toEqual([b.id, sofa.id])
+    store().toggleSelected(b.id) // a second Shift-click takes it out
+    expect(store().alsoSelected).toEqual([sofa.id])
+    store().toggleSelected(a.id) // taking out the first leaves the next in its place
+    expect(store()).toMatchObject({ selectedWallId: null, selectedObjectId: sofa.id, alsoSelected: [] })
+    store().toggleSelected(a.id)
+    store().deleteSelected()
+    expect([store().walls.map((w) => w.id), store().objects]).toEqual([[b.id], []])
+    expect(store()).toMatchObject({ selectedWallId: null, selectedObjectId: null, alsoSelected: [] })
+    store().selectWall(b.id)
+    store().toggleSelected(sofa.id)
+    store().selectWall(b.id) // a plain click selects that one alone
+    expect(store().alsoSelected).toEqual([])
+  })
+
   it('switching to a drawing tool clears the selection', () => {
     const [a] = drawL()
     store().selectWall(a.id)

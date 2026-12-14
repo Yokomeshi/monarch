@@ -40,7 +40,7 @@ export interface Plan {
 export type Tool = 'none' | 'calibrate' | 'wall' | 'door' | 'window' | 'object' | 'light' | 'walk'
 
 /** Nothing selected. Spread before setting one selection, so the kinds replace each other. */
-const NO_SELECTION = { selectedWallId: null, selectedRoomId: null, selectedOpeningId: null, selectedObjectId: null, selectedLightId: null }
+const NO_SELECTION = { selectedWallId: null, selectedRoomId: null, selectedOpeningId: null, selectedObjectId: null, selectedLightId: null, alsoSelected: [] as string[] }
 export type ViewMode = '3d' | 'top'
 
 /** What undo and redo restore: the model itself, not the view, the plan image or the selection. */
@@ -110,6 +110,8 @@ interface State {
   /** Furniture and other placed objects. */
   objects: PlacedObject[]
   selectedObjectId: string | null
+  /** Walls and furniture selected along with the wall or piece above, by Shift-click. */
+  alsoSelected: string[]
   /** The library piece the furniture tool will place, unless a model is chosen. */
   placingKind: ObjectKind
   /** The imported model the furniture tool will place, if any. */
@@ -179,6 +181,10 @@ interface State {
   cycleSuggestedGap: (index: number) => void
   setAccessPassword: (password: string) => void
   selectWall: (id: string | null) => void
+  /** Shift-click: adds a wall or a piece of furniture to the selection, or takes it out again. */
+  toggleSelected: (id: string) => void
+  /** Removes everything selected, as one step to undo. */
+  deleteSelected: () => void
   updateWall: (id: string, props: Partial<WallProps>) => void
   deleteWall: (id: string) => void
   setWallDefaults: (props: Partial<WallProps>) => void
@@ -277,6 +283,7 @@ export const useStore = create<State>()((set, get) => ({
   selectedOpeningId: null,
   objects: [],
   selectedObjectId: null,
+  alsoSelected: [],
   placingKind: 'bed',
   placingModelId: null,
   models: {},
@@ -521,6 +528,28 @@ export const useStore = create<State>()((set, get) => ({
 
   selectWall: (selectedWallId) => set({ ...NO_SELECTION, selectedWallId }),
 
+  toggleSelected: (id) =>
+    set((s) => {
+      const only = (one: string) => ({ ...NO_SELECTION, ...(s.walls.some((w) => w.id === one) ? { selectedWallId: one } : { selectedObjectId: one }) })
+      const first = s.selectedWallId ?? s.selectedObjectId
+      if (!first) return only(id)
+      if (id !== first) return { alsoSelected: s.alsoSelected.includes(id) ? s.alsoSelected.filter((a) => a !== id) : [...s.alsoSelected, id] }
+      // The first one selected is taken out: the next takes its place.
+      const [next, ...rest] = s.alsoSelected
+      return next ? { ...only(next), alsoSelected: rest } : NO_SELECTION
+    }),
+
+  deleteSelected: () =>
+    set((s) => {
+      const gone = new Set([s.selectedWallId, s.selectedObjectId, ...s.alsoSelected])
+      return {
+        walls: s.walls.filter((w) => !gone.has(w.id)),
+        openings: s.openings.filter((o) => !gone.has(o.wallId)),
+        objects: s.objects.filter((o) => !gone.has(o.id)),
+        ...NO_SELECTION,
+      }
+    }),
+
   placeOpening: (wallId, position) => {
     const { walls, openings, tool } = get()
     const wall = walls.find((w) => w.id === wallId)
@@ -592,6 +621,7 @@ export const useStore = create<State>()((set, get) => ({
     set((s) => ({
       objects: s.objects.filter((o) => o.id !== id),
       selectedObjectId: s.selectedObjectId === id ? null : s.selectedObjectId,
+      alsoSelected: s.alsoSelected.filter((a) => a !== id),
     })),
 
   duplicateObject: (id) => {
@@ -645,6 +675,7 @@ export const useStore = create<State>()((set, get) => ({
         ? null
         : s.selectedOpeningId,
       selectedWallId: s.selectedWallId === id ? null : s.selectedWallId,
+      alsoSelected: s.alsoSelected.filter((a) => a !== id),
     })),
 
   setWallDefaults: (props) => set((s) => ({ wallDefaults: { ...s.wallDefaults, ...props } })),

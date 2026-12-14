@@ -25,6 +25,8 @@ export function WallPanel() {
   const defaults = useStore((s) => s.wallDefaults)
   const updateWall = useStore((s) => s.updateWall)
   const deleteWall = useStore((s) => s.deleteWall)
+  const selectedCount = useStore((s) => s.alsoSelected.length + 1)
+  const deleteSelected = useStore((s) => s.deleteSelected)
   const setWallDefaults = useStore((s) => s.setWallDefaults)
   const applyDefaultsToAll = useStore((s) => s.applyDefaultsToAll)
 
@@ -32,11 +34,11 @@ export function WallPanel() {
     if (!wall) return
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
-      if (e.key === 'Delete' || e.key === 'Backspace') deleteWall(wall.id)
+      if (e.key === 'Delete' || e.key === 'Backspace') selectedCount > 1 ? deleteSelected() : deleteWall(wall.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [wall, deleteWall])
+  }, [wall, deleteWall, selectedCount, deleteSelected])
 
   const props = wall ?? defaults
   const set = wall
@@ -62,7 +64,14 @@ export function WallPanel() {
             <dd data-testid="selected-length">{formatLength(wallLength(wall), units)}</dd>
           </dl>
           <p>
-            <button onClick={() => deleteWall(wall.id)}>Delete wall</button>
+            {selectedCount > 1 ? (
+              <button onClick={deleteSelected}>Delete all {selectedCount} selected</button>
+            ) : (
+              <button onClick={() => deleteWall(wall.id)}>Delete wall</button>
+            )}
+          </p>
+          <p className="hint">
+            <kbd>Shift</kbd>-click more walls or furniture to select them too.
           </p>
         </>
       ) : (

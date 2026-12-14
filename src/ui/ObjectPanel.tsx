@@ -34,6 +34,8 @@ export function ObjectPanel({ object }: { object: PlacedObject }) {
   const deleteObject = useStore((s) => s.deleteObject)
   const duplicateObject = useStore((s) => s.duplicateObject)
   const units = useStore((s) => s.units)
+  const selectedCount = useStore((s) => s.alsoSelected.length + 1)
+  const deleteSelected = useStore((s) => s.deleteSelected)
   const rotationId = useId()
   const model = useStore((s) => (object.modelId ? s.models[object.modelId] : undefined))
   // An imported model distorts if one side is changed alone, so its sides start out linked.
@@ -49,7 +51,7 @@ export function ObjectPanel({ object }: { object: PlacedObject }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
-      if (e.key === 'Delete' || e.key === 'Backspace') return deleteObject(object.id)
+      if (e.key === 'Delete' || e.key === 'Backspace') return selectedCount > 1 ? deleteSelected() : deleteObject(object.id)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault()
         return duplicateObject(object.id)
@@ -64,7 +66,7 @@ export function ObjectPanel({ object }: { object: PlacedObject }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [object.id, units, deleteObject, duplicateObject, updateObject])
+  }, [object.id, units, deleteObject, duplicateObject, updateObject, selectedCount, deleteSelected])
 
   return (
     <section>
@@ -126,7 +128,11 @@ export function ObjectPanel({ object }: { object: PlacedObject }) {
       )}
       <div className="row">
         <button onClick={() => duplicateObject(object.id)}>Duplicate</button>
-        <button onClick={() => deleteObject(object.id)}>Delete {name}</button>
+        {selectedCount > 1 ? (
+          <button onClick={deleteSelected}>Delete all {selectedCount} selected</button>
+        ) : (
+          <button onClick={() => deleteObject(object.id)}>Delete {name}</button>
+        )}
       </div>
     </section>
   )
