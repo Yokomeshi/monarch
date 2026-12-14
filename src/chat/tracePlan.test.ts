@@ -71,4 +71,14 @@ describe('snapTrace', () => {
     expect(walls[0]).toMatchObject({ start: { x: 150, y: 250 }, end: { x: 250, y: 250 } })
     expect(notes).toEqual(['wall 1 has no drawn line near it, so it is kept as traced', 'opening 1 is not on a traced wall, so it is left out'])
   })
+
+  it('gives an outer wall the thickness of its piers, not of the thin window line between them', () => {
+    // A wall 20 px thick down the page at x 300..320, with a long window drawn as a 4 px line along its outer face.
+    const wall = page(400, 500, [[300, 50, 20, 100], [316, 150, 4, 250], [300, 400, 20, 50]])
+    const { walls } = snapTrace(wall, [[318, 52, 318, 448]])
+    expect(walls[0]).toMatchObject({ thickness: 20, start: { x: 310, y: 50 }, end: { x: 310, y: 450 } })
+    // A partition with a short thick pier on it stays thin.
+    const partition = page(400, 500, [[300, 50, 20, 30], [308, 80, 4, 370]])
+    expect(snapTrace(partition, [[310, 52, 310, 448]]).walls[0].thickness).toBe(4)
+  })
 })

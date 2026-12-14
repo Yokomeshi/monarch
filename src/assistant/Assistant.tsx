@@ -8,7 +8,7 @@ import './assistant.css'
 /** Largest side of the copy of a photo kept for reading floor plans: the size the plan reader works at. */
 const PLAN_SIDE = 1600
 /** Building a plan takes a reading, the walls, the furniture and a look: more rounds than a small edit. */
-const MAX_STEPS = 12
+const MAX_STEPS = 16
 
 const TOOL_LABELS: Record<string, string> = {
   get_scene: 'Reading the model',

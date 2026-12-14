@@ -15,6 +15,8 @@ export interface PlanResult {
   plan?: PlanWall[]
   walls: DetectedWall[]
   size: { width: number; height: number }
+  /** For a traced plan: what looks unfinished, each in pixels of the picture. */
+  flags?: string[]
 }
 
 /** How many pixels of the picture sent back there are to one pixel of an image this size as read. */
@@ -46,23 +48,23 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
   const trace = snapTrace(raster, walls.map(scaled), openings.map((o) => ({ ...o, span: scaled(o.span) })))
   const reading = inMetres(trace.walls, trace.openings, scaleOf(trace.walls), [], trace.kinds)
   const notes = trace.notes.length ? `\nNot as traced: ${trace.notes.join('; ')}.` : ''
-  // A break the width of a door or window, with none given there, in pixels of the picture.
   const metres = reading.metresPerPx!
-  const missed = trace.unopened.filter(([x1, y1, x2, y2]) => {
-    const wide = (Math.abs(x2 - x1) + Math.abs(y2 - y1)) * metres
-    return wide >= 0.5 && wide <= 2.5
-  })
-  const breaks = missed.length
-    ? `\nThe plan draws a break in a wall at each of these spans, where you gave no opening: ${missed.map((s) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. Look at each on the plan. If a door or window is there, add it with that span.`
-    : ''
-  const ends = trace.loose.length
-    ? `\nThese wall ends meet no other wall: ${trace.loose.map((p) => `[${p.map((n) => Math.round(n / k)).join(', ')}]`).join(', ')}. A room with a loose end in its outline is not closed and gets no floor. Where the plan shows the wall reaching another, trace it up to that wall, and trace the wall it should reach if you left it out. Leave an end loose only where the plan draws the wall stopping in the open.`
-    : ''
+  const px = (s: number[]) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`
+  const flags = [
+    // A break the width of a door or window, with none given there.
+    ...trace.unopened
+      .filter(([x1, y1, x2, y2]) => {
+        const wide = (Math.abs(x2 - x1) + Math.abs(y2 - y1)) * metres
+        return wide >= 0.5 && wide <= 2.5
+      })
+      .map((s) => `the plan draws a break in a wall at ${px(s)}, where you gave no opening: a door, window or pass-through?`),
+    ...trace.loose.map((p) => `a wall ends at ${px(p)} and meets no other wall, so the room beside it is not closed: should it reach a wall, perhaps one you left out?`),
+  ]
   // Where a point of the picture is in the model, for placing what the plan draws inside the rooms.
   const extent = extentOf(trace.walls)
   const n = (v: number) => Number(v.toFixed(4))
   const where = `\nA point at pixel (px, py) of the picture is at x = px * ${n(metres * k)} - ${n(((extent.x0 + extent.x1) / 2) * metres)}, z = py * ${n(metres * k)} - ${n(((extent.y0 + extent.y1) / 2) * metres)} in metres.`
-  return resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + breaks + ends + where)
+  return { ...(await resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + where)), flags }
 }
 
 /** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */

@@ -163,6 +163,8 @@ test('the assistant traces a plan, the user leaves a wall out in the review, and
     if (call === 1) return turn(tool('b', 'trace_plan', TRACE))
     if (call === 2) return say('Traced the walls. Click the picture to leave any out, then say build.')
     if (call === 3) return turn(tool('c', 'build_plan', { photo: 1 }))
+    // The plan's inner walls were not traced, so the build is refused until each is answered for.
+    if (call === 4) return turn(tool('d', 'build_plan', { photo: 1, as_drawn: Array.from({ length: 30 }, (_, i) => ({ point: i + 1, why: 'not a wall' })) }))
     return say('Built.')
   }
   await app.route('**/agent', async (route) => {
@@ -198,7 +200,8 @@ test('the assistant traces a plan, the user leaves a wall out in the review, and
   await message.fill('build')
   await message.press('Enter')
   await expect(app.getByText('Built.')).toBeVisible({ timeout: 30_000 })
-  const built = results(sent[4])[0].content as string
+  expect(results(sent[4])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('no answer') })
+  const built = results(sent[5])[0].content as string
   expect(built).toContain('Added 3 walls')
   expect(built).toContain('The user chose to leave out wall 1.')
 })

@@ -38,6 +38,10 @@ const NEAR_ENOUGH = 0.7
 const SAME_STROKE = 0.6
 /** The thickness given to a wall with no drawn line to measure. */
 const UNDRAWN_THICKNESS = 6
+/** Ink that runs further than this (px) across a wall is another wall crossing it. */
+const CROSSING = 40
+/** A wall drawn thicker along this share of its length is that thick. */
+const THICK_SHARE = 0.2
 /** An opening may be traced this far (px) from its wall. */
 const OPENING_REACH = 30
 /** A break in a wall's ink at least this long (px) may be the opening traced over it. */
@@ -110,6 +114,25 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
       while (a < a1 && !inked(a)) a++
       if (a - from >= MIN_BREAK) breaks.push([from, a])
     }
+    // An outer wall is often drawn thick only between its windows, which are thin lines. Where a good part
+    // of the wall is drawn thicker than the line it was placed on, it is that thick.
+    const strokes: [number, number][] = []
+    for (let a = a0; a < a1; a++) {
+      // The widest ink across the wall here that touches its line.
+      let widest: [number, number] | undefined
+      for (let c = c0; c < c1; c++) {
+        if (!at(a, c)) continue
+        let [lo, hi] = [c, c + 1]
+        while (c - lo <= CROSSING && at(a, lo - 1)) lo--
+        while (hi - c <= CROSSING && at(a, hi)) hi++
+        if (hi - lo <= CROSSING && (!widest || hi - lo > widest[1] - widest[0])) widest = [lo, hi]
+        c = hi
+      }
+      if (widest) strokes.push(widest)
+    }
+    strokes.sort((p, q) => p[1] - p[0] - (q[1] - q[0]))
+    const thick = strokes[strokes.length - Math.ceil((a1 - a0) * THICK_SHARE)]
+    if (thick && thick[1] - thick[0] > c1 - c0) [c0, c1] = thick
     return { across, a0, a1, c0, c1, breaks }
   })
 
@@ -117,7 +140,7 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
   const snapped = bands.map((b) => {
     const snap = (a: number) => {
       const hit = bands.find((o) => {
-        const reach = Math.max(SIDE_REACH, o.c1 - o.c0)
+        const reach = Math.max(END_REACH, o.c1 - o.c0)
         return o.across !== b.across && Math.abs(a - centre(o)) <= reach && centre(b) >= o.a0 - reach && centre(b) <= o.a1 + reach
       })
       return hit ? centre(hit) : a
