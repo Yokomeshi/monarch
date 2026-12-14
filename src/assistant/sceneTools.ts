@@ -99,7 +99,9 @@ export function describeScene(store: Store = useStore): string {
     (s.selectedOpeningId && `opening ${short(s.selectedOpeningId)}`) ||
     (s.selectedObjectId && `furniture ${short(s.selectedObjectId)}`) ||
     (s.selectedRoomId && `room ${rooms.findIndex((r) => r.id === s.selectedRoomId) + 1}`)
-  if (selected) lines.push(`The user has selected ${selected}: "this" or "it" in their message means that.`)
+  const more = s.alsoSelected.map((id) => `${s.walls.some((w) => w.id === id) ? 'wall' : 'furniture'} ${short(id)}`)
+  if (selected && more.length) lines.push(`The user has selected ${selected} and ${more.join(', ')}: "these" or "them" in their message means those.`)
+  else if (selected) lines.push(`The user has selected ${selected}: "this" or "it" in their message means that.`)
   return lines.join('\n')
 }
 
