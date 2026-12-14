@@ -125,4 +125,18 @@ describe('runAssistantTool', () => {
     expect(() => scaleOf([PX_WALLS[0], PX_WALLS[2]])).toThrow('two parallel walls')
     expect(ctx.readings.get(1)!.plan).toBe(PLAN) // kept for the review and for build_plan
   })
+
+  it('does not build a traced plan while something that looks unfinished has no answer', async () => {
+    const ctx = context()
+    const traced = await vi.mocked(traceFloorPlan)('', [], [], () => 1)
+    vi.mocked(traceFloorPlan).mockResolvedValueOnce({ ...traced, flags: ['a wall ends at [497, 321] and meets no other wall'] })
+    const result = await runAssistantTool('trace_plan', { photo: 1, walls: [[0, 0, 9, 0]], overall_width_m: 4 }, ctx)
+    expect((result.content as { text?: string }[]).at(-1)!.text).toContain('1. a wall ends at [497, 321]')
+    for (const as_drawn of [undefined, [{ point: 2, why: 'stairs' }], [{ point: 1, why: ' ' }]]) {
+      expect(await runAssistantTool('build_plan', { photo: 1, as_drawn }, ctx)).toMatchObject({ is_error: true, content: expect.stringContaining('1. a wall ends at [497, 321]') })
+    }
+    expect(useStore.getState().walls).toEqual([])
+    const as_drawn = [{ point: 1, why: 'a stub beside the kitchen opening' }]
+    expect((await runAssistantTool('build_plan', { photo: 1, as_drawn }, ctx)).content).toContain('Added')
+  })
 })

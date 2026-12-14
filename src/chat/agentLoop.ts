@@ -84,6 +84,8 @@ export interface PlanReadingKept {
   excluded: Set<number>
   /** The walls the pixel reader found, kept while the plan is traced by eye, to point out any not traced. */
   candidates?: DetectedWall[]
+  /** For a traced plan: what looked unfinished. It is not built until the model has answered each. */
+  flags?: string[]
 }
 
 /** What the tools need beyond their own input. It outlives one message, so photos and models made from them stay known. */

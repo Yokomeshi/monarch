@@ -69,9 +69,8 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
     if (!clear) throw new Error('between_walls must be the numbers, in your walls list (the first is 1), of two parallel walls on opposite sides of the room.')
     return metres / clear
   }
-  const { text, overlay, plan, walls: placed, size } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
+  const { text, overlay, plan, walls: placed, size, flags: unfinished = [] } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
   const found = ctx.readings.get(number)?.candidates ?? []
-  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found })
   // A candidate is traced if a wall lies along most of it.
   const across = (w: DetectedWall) => w.start.y === w.end.y
   const along = (w: DetectedWall) => (across(w) ? [w.start.x, w.end.x, w.start.y] : [w.start.y, w.end.y, w.start.x])
@@ -83,15 +82,22 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
       return across(w) === across(c) && Math.abs(wc - cc) <= Math.max(8, w.thickness, c.thickness) && Math.min(c1, w1) - Math.max(c0, w0) >= (c1 - c0) / 2
     })
   })
-  const hint = untraced.length
-    ? `\nCandidates from read_floor_plan that no wall of yours lies along: ${untraced.map((c) => `[${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}]`).join(', ')}. Look at each on the plan. Add the ones that are walls (closets and small partitions are easy to miss) and ignore the rest.`
-    : ''
+  const flags = [
+    ...unfinished,
+    ...untraced.map((c) => `read_floor_plan found a line at [${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}] that no wall of yours lies along: a wall you missed? Closets, kitchens and short stubs are easy to miss.`),
+  ]
+  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found, flags })
+  const hint = flags.length ? `\n${OPEN_POINTS}\n${flags.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : ''
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },
     { type: 'text', text: text + hint },
   ]
 }
+
+/** What the model is told above the list of what looks unfinished in its trace. */
+const OPEN_POINTS =
+  'Open points: each is something in your trace that looks unfinished, in pixels of the picture. Look at each one on the plan. Fix the ones that are wrong in a new trace_plan call. For one the plan really draws that way, such as a line that is a stair or a counter, give its number and the reason in as_drawn when you call build_plan. build_plan does not build while a point has no answer.'
 
 /** What trace_plan tells the model to do next. */
 const TRACED =
@@ -109,6 +115,11 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
   const plan = reading?.plan
   if (!plan) throw new Error(`Photo ${input.photo} has not been read with a real length yet. Call trace_plan first.`)
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+  const answers = new Map((Array.isArray(input.as_drawn) ? (input.as_drawn as Record<string, unknown>[]) : []).map((a) => [Number(a?.point), String(a?.why ?? '').trim()]))
+  const open = (reading!.flags ?? []).flatMap((f, i) => (answers.get(i + 1) ? [] : [`${i + 1}. ${f}`]))
+  if (open.length) {
+    throw new Error(`Not built: ${open.length} open point${open.length === 1 ? ' has' : 's have'} no answer. Look at each on the plan. Fix it with a new trace_plan call, or, if the plan really draws it that way, pass its number and why in as_drawn.\n${open.join('\n')}`)
+  }
   const [windows, leaveOut] = [ids(input.windows), ids(input.leave_out)]
   const walls = plan
     .filter((w) => !leaveOut.includes(String(w.id)) && !reading!.excluded.has(w.id))
