@@ -14,7 +14,7 @@ export interface Size3 {
 
 export type CabinetKind = 'baseCabinet' | 'wallCabinet' | 'tallCabinet'
 
-export type ObjectKind = 'bed' | 'sofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | 'bathtub' | 'shower' | 'toilet' | 'sink' | CabinetKind
+export type ObjectKind = 'bed' | 'sofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | 'bathtub' | 'shower' | 'toilet' | 'sink' | 'fridge' | 'stove' | 'fireplace' | CabinetKind
 
 /** How a cabinet's front is divided. */
 export interface CabinetOptions {
@@ -320,6 +320,72 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
         part(W, H - basin, D, 0, 0, 0),
         part(0.75 * W, basin, 0.6 * D, 0, H - basin, 0.1 * D, true),
         part(tap, basin, tap, 0, H - basin, -D / 2 + tap, true),
+      ]
+    },
+  },
+  fridge: {
+    name: 'Fridge',
+    size: { width: 0.75, depth: 0.7, height: 1.8 },
+    color: '#c9ccd1',
+    roughness: 0.4,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const door = Math.min(0.05, D / 4)
+      const grip = Math.min(0.02, D / 8)
+      const gap = Math.min(0.01, 0.02 * H)
+      const freezer = 0.3 * H
+      const doorZ = D / 2 - grip - door / 2
+      const gripW = Math.min(0.02, W / 10)
+      const gripX = W / 2 - Math.min(0.06, W / 6)
+      return [
+        part(W, H, D - door - grip, 0, 0, -(door + grip) / 2),
+        // The fridge door below, the freezer door above, and a handle on each.
+        part(W, H - freezer - gap, door, 0, 0, doorZ),
+        part(W, freezer, door, 0, H - freezer, doorZ),
+        part(gripW, 0.3 * H, grip, gripX, 0.3 * H, D / 2 - grip / 2, true),
+        part(gripW, 0.15 * H, grip, gripX, H - freezer + 0.05 * H, D / 2 - grip / 2, true),
+      ]
+    },
+  },
+  stove: {
+    name: 'Stove',
+    size: { width: 0.76, depth: 0.65, height: 0.9 },
+    color: '#c9ccd1',
+    roughness: 0.4,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const back = Math.min(0.06, D / 6)
+      const splash = 0.12 * H
+      const hob = Math.min(0.02, 0.05 * H)
+      const body = H - splash
+      const ring = Math.min(0.2, 0.3 * W, 0.3 * (D - back))
+      const z = (D - back) / 4
+      return [
+        part(W, body - hob, D, 0, 0, 0),
+        part(W, splash + hob, back, 0, body - hob, -(D - back) / 2),
+        // Four burners on the hob, and the oven door's handle.
+        ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => part(ring, hob, ring, (sx * W) / 4, body - hob, back / 2 + sz * z, true))),
+        part(0.7 * W, Math.min(0.02, 0.03 * H), Math.min(0.02, D / 20), 0, 0.7 * body, D / 2 - Math.min(0.02, D / 20) / 2, true),
+      ]
+    },
+  },
+  fireplace: {
+    name: 'Fireplace',
+    size: { width: 1.5, depth: 0.5, height: 1.2 },
+    color: '#8a8580',
+    roughness: 0.9,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const jamb = 0.2 * W
+      const mantel = Math.min(0.06, 0.1 * H)
+      const lintel = 0.25 * H
+      const hearth = Math.min(0.05, 0.1 * H)
+      const back = Math.min(0.1, D / 4)
+      return [
+        // The firebox is the space between the jambs, under the lintel and in front of the back.
+        part(jamb, H - mantel, D, -(W - jamb) / 2, 0, 0),
+        part(jamb, H - mantel, D, (W - jamb) / 2, 0, 0),
+        part(W - 2 * jamb, lintel, D, 0, H - mantel - lintel, 0),
+        part(W - 2 * jamb, H - mantel - lintel, back, 0, 0, -(D - back) / 2),
+        part(W - 2 * jamb, hearth, D - back, 0, 0, back / 2),
+        part(W, mantel, D, 0, H - mantel, 0, true),
       ]
     },
   },
