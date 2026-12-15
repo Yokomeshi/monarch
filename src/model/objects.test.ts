@@ -25,9 +25,10 @@ function expectWithin(kind: ObjectKind, size: Size3, cabinet?: CabinetOptions) {
 }
 
 describe('furniture library', () => {
-  it('has the eight starter pieces, four bathroom fixtures and three cabinets, each with a name and a realistic default size', () => {
+  it('has the eight starter pieces, four bathroom fixtures, a fridge, a stove, a fireplace and three cabinets, each with a name and a realistic default size', () => {
     expect(kinds.sort()).toEqual([
-      'baseCabinet', 'bathtub', 'bed', 'bookshelf', 'chair', 'counter', 'desk', 'shower', 'sink', 'sofa', 'table', 'tallCabinet', 'toilet', 'wallCabinet', 'wardrobe',
+      'baseCabinet', 'bathtub', 'bed', 'bookshelf', 'chair', 'counter', 'desk', 'fireplace', 'fridge', 'shower', 'sink', 'sofa', 'stove', 'table', 'tallCabinet',
+      'toilet', 'wallCabinet', 'wardrobe',
     ])
     for (const kind of kinds) {
       const { name, size } = LIBRARY[kind]

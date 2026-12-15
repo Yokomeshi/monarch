@@ -67,9 +67,10 @@ describe('snapTrace', () => {
   })
 
   it('keeps a wall with no line near it as traced, and says so, as it does an opening off every wall', () => {
-    const { walls, notes } = snapTrace(PLAN, [[150, 250, 250, 250]], [{ kind: 'door', span: [400, 250, 440, 250] }])
+    const { walls, notes, undrawn } = snapTrace(PLAN, [[150, 250, 250, 250]], [{ kind: 'door', span: [400, 250, 440, 250] }])
     expect(walls[0]).toMatchObject({ start: { x: 150, y: 250 }, end: { x: 250, y: 250 } })
-    expect(notes).toEqual(['wall 1 has no drawn line near it, so it is kept as traced', 'opening 1 is not on a traced wall, so it is left out'])
+    expect(undrawn).toEqual([1])
+    expect(notes).toEqual(['opening 1 is not on a traced wall, so it is left out'])
   })
 
   it('gives an outer wall the thickness of its piers, not of the thin window line between them', () => {
@@ -80,5 +81,20 @@ describe('snapTrace', () => {
     // A partition with a short thick pier on it stays thin.
     const partition = page(400, 500, [[300, 50, 20, 30], [308, 80, 4, 370]])
     expect(snapTrace(partition, [[310, 52, 310, 448]]).walls[0].thickness).toBe(4)
+  })
+
+  it('keeps the width traced where the break drawn is much smaller, as between the frame lines of a window', () => {
+    // A wall with two 12 px breaks in it, 100 px apart, under one window traced 150 px wide.
+    const wall = page(500, 300, [[100, 200, 100, 6], [212, 200, 100, 6], [324, 200, 76, 6]])
+    expect(snapTrace(wall, [[100, 203, 400, 203]], [{ kind: 'window', span: [190, 203, 340, 203] }]).openings).toEqual([{ wall: 0, start: 90, end: 240 }])
+  })
+
+  it('reports solid black that no traced wall covers: a wall or a stub that was missed', () => {
+    const shell: [number, number, number, number][] = [[100, 110, 500, 110], [110, 100, 110, 400], [100, 390, 500, 390], [490, 100, 490, 400]]
+    expect(snapTrace(PLAN, shell).uncovered).toEqual([]) // the thin partition and the bathtub are lines, not solid
+    // A stub 6 px thick standing out from the left wall, and not traced.
+    const stub = page(600, 500, [[100, 100, 400, 20], [100, 380, 400, 20], [100, 100, 20, 300], [480, 100, 20, 300], [120, 250, 60, 6]])
+    expect(snapTrace(stub, shell).uncovered).toEqual([[128, 250, 180, 256]])
+    expect(snapTrace(stub, [...shell, [118, 253, 180, 253]]).uncovered).toEqual([])
   })
 })

@@ -58,6 +58,8 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
         return wide >= 0.5 && wide <= 2.5
       })
       .map((s) => `the plan draws a break in a wall at ${px(s)}, where you gave no opening: a door, window or pass-through?`),
+    ...trace.undrawn.map((n) => `the plan draws no line under your wall ${n}, so it shows no wall there: take it out, or trace the wall you meant where it is drawn. Where rooms are open to each other, leave them open.`),
+    ...trace.uncovered.map((s) => `solid black at ${px(s)} that no wall of yours covers. Walls and piers are drawn solid: a wall or a stub you missed?`),
     ...trace.loose.map((p) => `a wall ends at ${px(p)} and meets no other wall, so the room beside it is not closed: should it reach a wall, perhaps one you left out?`),
   ]
   // Where a point of the picture is in the model, for placing what the plan draws inside the rooms.
