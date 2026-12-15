@@ -24,8 +24,8 @@ export interface Trace {
   unopened: Segment[]
   /** Numbers of the walls (the first is 1) with no line drawn under them: they are kept as traced. */
   undrawn: number[]
-  /** Solid black, [x1, y1, x2, y2], that no wall covers. Walls and piers are drawn solid, so each may be a wall that was missed. */
-  uncovered: Segment[]
+  /** How many walls at the end of `walls` were not traced: the plan draws solid black there, as it draws walls and piers. */
+  added: number
   /** Wall ends, [x, y], that meet no other wall: a room with one of these in its outline is not closed. */
   loose: [number, number][]
 }
@@ -54,9 +54,9 @@ const SAME_OPENING = 0.6
 const SOLID = 5
 /** Solid black this close (px) to a traced wall belongs to it. */
 const COVER = 8
-/** A patch of solid black smaller than this many pixels is not reported. */
+/** A patch of solid black smaller than this many pixels is not a wall. */
 const MIN_PATCH = 40
-/** At most this many patches are reported, largest first. */
+/** At most this many patches become walls, largest first. */
 const MAX_PATCHES = 12
 /** A break in a wall's ink at least this long (px) may be the opening traced over it. */
 const MIN_BREAK = 6
@@ -151,6 +151,11 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
     return { across, a0, a1, c0, c1, breaks }
   })
 
+  // Walls and piers are drawn solid, and fixtures as outlines. So solid black that no traced wall covers is
+  // a wall that was missed, often a short stub, and is added.
+  const traced = bands.length
+  bands.push(...solidStubs(ink, width, height, bands))
+
   // An end that reaches a wall running the other way moves onto that wall's centre-line, so corners share a point.
   const snapped = bands.map((b) => {
     const snap = (a: number) => {
@@ -169,7 +174,7 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
     const [mx, my] = [(x1 + x2) / 2, (y1 + y2) / 2]
     let wall = -1
     let nearest = OPENING_REACH
-    snapped.forEach((b, j) => {
+    snapped.slice(0, traced).forEach((b, j) => {
       const [a, c] = b.across ? [mx, my] : [my, mx]
       const off = Math.abs(c - centre(b))
       if (a >= b.a0 && a <= b.a1 && off < nearest) [wall, nearest] = [j, off]
@@ -196,7 +201,8 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
   )
 
   // An end meets a wall running the other way if it lies on that wall's centre-line, within its length.
-  const loose = snapped.flatMap((b) =>
+  // A stub that was added is not asked about: it stands free where the plan draws it.
+  const loose = snapped.slice(0, traced).flatMap((b) =>
     [b.a0, b.a1]
       .filter((a) => !snapped.some((o) => o.across !== b.across && Math.abs(a - centre(o)) < 0.5 && centre(b) >= o.a0 - 0.5 && centre(b) <= o.a1 + 0.5))
       .map((a): [number, number] => (b.across ? [a, centre(b)] : [centre(b), a])),
@@ -206,7 +212,7 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
     loose,
     unopened,
     undrawn,
-    uncovered: uncoveredSolid(ink, width, height, snapped),
+    added: snapped.length - traced,
     walls: snapped.map((b) => {
       const [start, end] = [b.a0, b.a1].map((a) => (b.across ? { x: a, y: centre(b) } : { x: centre(b), y: a }))
       return { start, end, thickness: b.c1 - b.c0 }
@@ -217,31 +223,35 @@ export function snapTrace(image: Raster, walls: Segment[], openings: TracedOpeni
   }
 }
 
-/** The patches of solid black that lie on none of the walls, as boxes [x1, y1, x2, y2], largest first. */
-function uncoveredSolid(ink: Uint8Array, width: number, height: number, walls: Band[]): Segment[] {
-  // Solid: in a run of ink at least SOLID long both across and down.
-  const solid = new Uint8Array(width * height)
-  const runs = (count: number, length: number, at: (line: number, i: number) => number) => {
+/** A wall for each straight bar of solid black that lies on none of the walls, largest first. */
+function solidStubs(ink: Uint8Array, width: number, height: number, walls: Band[]): Band[] {
+  // How far the ink runs through each pixel, across and down. Solid: at least SOLID both ways.
+  const [runAcross, runDown] = [new Uint16Array(width * height), new Uint16Array(width * height)]
+  const runs = (into: Uint16Array, count: number, length: number, at: (line: number, i: number) => number) => {
     for (let line = 0; line < count; line++) {
       for (let i = 0; i < length; i++) {
         if (!ink[at(line, i)]) continue
         const from = i
         while (i < length && ink[at(line, i)]) i++
-        if (i - from >= SOLID) for (let j = from; j < i; j++) solid[at(line, j)]++
+        for (let j = from; j < i; j++) into[at(line, j)] = i - from
       }
     }
   }
-  runs(height, width, (y, x) => y * width + x)
-  runs(width, height, (x, y) => y * width + x)
+  runs(runAcross, height, width, (y, x) => y * width + x)
+  runs(runDown, width, height, (x, y) => y * width + x)
+  // 1 for solid black that runs across, 2 for down: an L of two walls is then two bars, not one block.
+  const solid = new Uint8Array(width * height)
+  for (let i = 0; i < solid.length; i++) if (runAcross[i] >= SOLID && runDown[i] >= SOLID) solid[i] = runAcross[i] >= runDown[i] ? 1 : 2
   for (const b of walls) {
     const [x0, x1, y0, y1] = b.across ? [b.a0, b.a1, b.c0, b.c1] : [b.c0, b.c1, b.a0, b.a1]
     for (let y = Math.max(0, Math.floor(y0 - COVER)); y < Math.min(height, y1 + COVER); y++) {
       for (let x = Math.max(0, Math.floor(x0 - COVER)); x < Math.min(width, x1 + COVER); x++) solid[y * width + x] = 0
     }
   }
-  const patches: { box: Segment; size: number }[] = []
+  const patches: { box: Segment; size: number; across: boolean }[] = []
   for (let start = 0; start < solid.length; start++) {
-    if (solid[start] !== 2) continue
+    const kind = solid[start]
+    if (!kind) continue
     const box: Segment = [width, height, 0, 0]
     const todo = [start]
     solid[start] = 0
@@ -255,13 +265,29 @@ function uncoveredSolid(ink: Uint8Array, width: number, height: number, walls: B
       box[2] = Math.max(box[2], x + 1)
       box[3] = Math.max(box[3], y + 1)
       for (const next of [x > 0 && at - 1, x < width - 1 && at + 1, y > 0 && at - width, y < height - 1 && at + width]) {
-        if (next !== false && solid[next] === 2) {
+        if (next !== false && solid[next] === kind) {
           solid[next] = 0
           todo.push(next)
         }
       }
     }
-    if (size >= MIN_PATCH) patches.push({ box, size })
+    if (size >= MIN_PATCH) patches.push({ box, size, across: kind === 1 })
   }
-  return patches.sort((p, q) => q.size - p.size).slice(0, MAX_PATCHES).map((p) => p.box)
+  const within = (b: Band, a: number, c: number) => a >= b.a0 && a < b.a1 && c >= b.c0 && c < b.c1
+  return patches
+    .sort((p, q) => q.size - p.size)
+    .slice(0, MAX_PATCHES)
+    .map(({ box: [x0, y0, x1, y1], across }) => {
+      const b: Band = across ? { across, a0: x0, a1: x1, c0: y0, c1: y1, breaks: [] } : { across, a0: y0, a1: y1, c0: x0, c1: x1, breaks: [] }
+      // Each end goes on along its ink, which may be drawn thinner there, as far as a traced wall.
+      const mid = Math.floor(centre(b))
+      const free = (a: number) => {
+        const [x, y] = across ? [a, mid] : [mid, a]
+        return x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1 && !walls.some((w) => (w.across ? within(w, x, y) : within(w, y, x)))
+      }
+      const [from, to] = [b.a0, b.a1]
+      while (from - b.a0 < CROSSING && free(b.a0 - 1)) b.a0--
+      while (b.a1 - to < CROSSING && free(b.a1)) b.a1++
+      return b
+    })
 }

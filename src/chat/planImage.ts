@@ -59,14 +59,18 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
       })
       .map((s) => `the plan draws a break in a wall at ${px(s)}, where you gave no opening: a door, window or pass-through?`),
     ...trace.undrawn.map((n) => `the plan draws no line under your wall ${n}, so it shows no wall there: take it out, or trace the wall you meant where it is drawn. Where rooms are open to each other, leave them open.`),
-    ...trace.uncovered.map((s) => `solid black at ${px(s)} that no wall of yours covers. Walls and piers are drawn solid: a wall or a stub you missed?`),
     ...trace.loose.map((p) => `a wall ends at ${px(p)} and meets no other wall, so the room beside it is not closed: should it reach a wall, perhaps one you left out?`),
   ]
   // Where a point of the picture is in the model, for placing what the plan draws inside the rooms.
   const extent = extentOf(trace.walls)
   const n = (v: number) => Number(v.toFixed(4))
   const where = `\nA point at pixel (px, py) of the picture is at x = px * ${n(metres * k)} - ${n(((extent.x0 + extent.x1) / 2) * metres)}, z = py * ${n(metres * k)} - ${n(((extent.y0 + extent.y1) / 2) * metres)} in metres.`
-  return { ...(await resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + where)), flags }
+  const [first, last] = [trace.walls.length - trace.added + 1, trace.walls.length]
+  const added = trace.added
+    ? `
+${first === last ? `Wall ${first} is` : `Walls ${first} to ${last} are`} not yours. The plan draws solid black there, as it draws walls and piers, and you traced no wall over it, so ${first === last ? 'it was' : 'they were'} added. If one is not a wall, give its number in leave_out when you call build_plan.`
+    : ''
+  return { ...(await resultOf(url, raster, reading, describePlan(reading, howToBuild) + notes + added + where)), flags }
 }
 
 /** The plan with what was found drawn on it, and rulers along its top and left, as a JPEG data: URL. */

@@ -32,7 +32,9 @@ describe('snapTrace', () => {
       [306, 125, 306, 370], // partition: 6 px to the side, and short at both ends
     ])
     expect(notes).toEqual([])
-    expect(walls[0]).toEqual({ start: { x: 110, y: 110 }, end: { x: 500, y: 110 }, thickness: 20 })
+    // The right wall was not traced. It is drawn solid, so it is added, and the top wall ends on it.
+    expect(walls[0]).toEqual({ start: { x: 110, y: 110 }, end: { x: 490, y: 110 }, thickness: 20 })
+    expect(walls[4]).toEqual({ start: { x: 490, y: 110 }, end: { x: 490, y: 390 }, thickness: 20 })
     expect(walls[1]).toEqual({ start: { x: 110, y: 110 }, end: { x: 110, y: 390 }, thickness: 20 })
     expect(walls[2]).toMatchObject({ start: { x: 110, y: 390 }, thickness: 20 })
     // The thin partition is a wall because it was traced, and ends on the walls it meets.
@@ -41,10 +43,10 @@ describe('snapTrace', () => {
 
   it('places an opening on the break drawn in its wall, whatever width was traced', () => {
     const { walls, openings, kinds } = snapTrace(PLAN, [[100, 390, 500, 390]], [{ kind: 'door', span: [270, 392, 310, 392] }, { kind: 'window', span: [400, 385, 440, 385] }])
-    expect(walls[0].start.x).toBe(100)
+    expect(walls[0].start.x).toBe(110) // on the left wall, which is drawn solid and so was added
     expect(openings).toEqual([
-      { wall: 0, start: 150, end: 230 }, // the drawn gap, 250..330
-      { wall: 0, start: 300, end: 340 }, // no gap is drawn at a window: as traced
+      { wall: 0, start: 140, end: 220 }, // the drawn gap, 250..330
+      { wall: 0, start: 290, end: 330 }, // no gap is drawn at a window: as traced
     ])
     expect(kinds).toEqual(['door', 'window'])
   })
@@ -89,12 +91,16 @@ describe('snapTrace', () => {
     expect(snapTrace(wall, [[100, 203, 400, 203]], [{ kind: 'window', span: [190, 203, 340, 203] }]).openings).toEqual([{ wall: 0, start: 90, end: 240 }])
   })
 
-  it('reports solid black that no traced wall covers: a wall or a stub that was missed', () => {
+  it('adds a wall where solid black is covered by no traced wall: a wall or a stub that was missed', () => {
     const shell: [number, number, number, number][] = [[100, 110, 500, 110], [110, 100, 110, 400], [100, 390, 500, 390], [490, 100, 490, 400]]
-    expect(snapTrace(PLAN, shell).uncovered).toEqual([]) // the thin partition and the bathtub are lines, not solid
+    expect(snapTrace(PLAN, shell).added).toBe(0) // the thin partition and the bathtub are lines, not solid
     // A stub 6 px thick standing out from the left wall, and not traced.
     const stub = page(600, 500, [[100, 100, 400, 20], [100, 380, 400, 20], [100, 100, 20, 300], [480, 100, 20, 300], [120, 250, 60, 6]])
-    expect(snapTrace(stub, shell).uncovered).toEqual([[128, 250, 180, 256]])
-    expect(snapTrace(stub, [...shell, [118, 253, 180, 253]]).uncovered).toEqual([])
+    const found = snapTrace(stub, shell)
+    expect(found.added).toBe(1)
+    // It reaches the wall it stands out from, and its free end is not asked about.
+    expect(found.walls[4]).toEqual({ start: { x: 110, y: 253 }, end: { x: 180, y: 253 }, thickness: 6 })
+    expect(found.loose).toEqual([])
+    expect(snapTrace(stub, [...shell, [118, 253, 180, 253]]).added).toBe(0)
   })
 })
