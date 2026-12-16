@@ -428,6 +428,11 @@ export const useStore = create<State>()((set, get) => ({
   finishDraft: (close = false) => {
     const { draft } = get()
     const chain = close && draft.length > 2 ? [...draft, draft[0]] : draft
+    // No wall to add: leave the walls as they are, so this is not a step to undo.
+    if (chain.length < 2) {
+      if (draft.length) set({ draft: [] })
+      return
+    }
     set((s) => ({ walls: [...s.walls, ...wallsFromChain(chain, s.wallDefaults)], draft: [] }))
   },
 
