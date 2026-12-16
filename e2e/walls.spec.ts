@@ -91,6 +91,33 @@ test('a selected wall can be slid, and the walls joined to it stretch with it', 
   await expect(app.getByTestId('rooms')).toContainText('Room 1')
 })
 
+test('dragging the corner of a selected wall moves the wall that meets it too, so the room stays closed', async ({ app }) => {
+  await drawRoom(app)
+  const at = await topView(app)
+  await click(app, at(0, -2))
+  await expect(heading(app, 'Selected wall')).toBeVisible()
+  await app.mouse.move(at(3, -2).x, at(3, -2).y)
+  await app.mouse.down()
+  await app.mouse.move(at(4, -3).x, at(4, -3).y, { steps: 8 })
+  await app.mouse.up()
+  // The top wall now runs to (4, -3), and the right wall from there: 7.071 + 5.099 + 6 + 4.
+  await expect(app.getByTestId('wall-length')).toHaveText('22.170 m')
+  await expect(app.getByTestId('rooms')).toContainText('Room 1')
+})
+
+test('a drag that starts on a wall that is not selected turns the camera and leaves the wall alone', async ({ app }) => {
+  await drawRoom(app)
+  await setView(app, '3D')
+  const at = await view3d(app)
+  const from = at(3.075, 1.35, 0)
+  await app.mouse.move(from.x, from.y)
+  await app.mouse.down()
+  await app.mouse.move(from.x + 120, from.y, { steps: 8 })
+  await app.mouse.up()
+  await expect(app.getByTestId('wall-length')).toHaveText('20.000 m')
+  await expect(heading(app, 'Selected wall')).toBeHidden()
+})
+
 test('select a wall in 3D and edit it with the field and the slider', async ({ app }) => {
   await drawRoom(app)
   await expect(heading(app, 'New walls')).toBeVisible()

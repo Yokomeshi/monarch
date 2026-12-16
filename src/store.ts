@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Units } from './units'
 import { metresPerPixel, type Px } from './plan/geometry'
 import {
-  closestPointOnSegment, distance, scaleWalls, slideWalls, wallsFromChain, WALL_DEFAULTS, type Vec2, type Wall, type WallProps,
+  closestPointOnSegment, distance, moveEnds, scaleWalls, slideWalls, wallsFromChain, WALL_DEFAULTS, type Vec2, type Wall, type WallEnd, type WallProps,
 } from './model/walls'
 
 import { parseProject, PROJECT_VERSION, usedTextureIds, type ProjectFile } from './project'
@@ -190,6 +190,8 @@ interface State {
   updateWall: (id: string, props: Partial<Omit<Wall, 'id'>>) => void
   /** Slide a wall. Joined walls stretch with it. Does nothing if that would squash a wall. */
   slideWall: (id: string, dx: number, dz: number) => void
+  /** Move wall ends, such as a corner and every wall meeting there, to one point. Does nothing if that would squash a wall. */
+  moveWallEnds: (ends: WallEnd[], to: Vec2) => void
   deleteWall: (id: string) => void
   setWallDefaults: (props: Partial<WallProps>) => void
   applyDefaultsToAll: () => void
@@ -695,6 +697,11 @@ export const useStore = create<State>()((set, get) => ({
   slideWall: (id, dx, dz) => {
     const walls = slideWalls(get().walls, id, dx, dz)
     if (typeof walls !== 'string') set({ walls })
+  },
+
+  moveWallEnds: (ends, to) => {
+    const walls = moveEnds(get().walls, ends, to)
+    if (walls) set({ walls })
   },
 
   deleteWall: (id) =>

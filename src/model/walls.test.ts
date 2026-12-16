@@ -9,6 +9,8 @@ import {
   snapToPoint,
   slideWalls,
   snapEnd,
+  endsAt,
+  moveEnds,
   snapToWall,
   wallLength,
   wallsFromChain,
@@ -142,9 +144,20 @@ describe('snapping to wall spans', () => {
     expect(walls[3]).toEqual(room[3])
   })
 
+  it('moves a corner with every wall that meets there', () => {
+    const room = wallsFromChain([p(0, 0), p(4, 0), p(4, 3), p(0, 3), p(0, 0)])
+    const corner = endsAt(room, p(4, 0))
+    expect(corner).toEqual([{ id: room[0].id, which: 'end' }, { id: room[1].id, which: 'start' }])
+    const walls = moveEnds(room, corner, p(5, -1))!
+    expect(walls[0].end).toEqual(p(5, -1))
+    expect(walls[1].start).toEqual(p(5, -1))
+    expect(walls[2]).toEqual(room[2])
+    expect(moveEnds(room, corner, p(4, 3))).toBeNull()
+  })
+
   it('snaps a dragged end onto another wall end', () => {
     const walls = wallsFromChain([p(0, 0), p(4, 0), p(4, 3)])
-    expect(snapEnd(p(4.1, 0.05), walls, walls[1].id, 0.2)).toEqual(p(4, 0))
-    expect(snapEnd(p(2, 1), walls, walls[0].id, 0.2)).toEqual(p(2, 1))
+    expect(snapEnd(p(4.1, 0.05), walls, [walls[1].id], 0.2)).toEqual(p(4, 0))
+    expect(snapEnd(p(2, 1), walls, [walls[0].id], 0.2)).toEqual(p(2, 1))
   })
 })

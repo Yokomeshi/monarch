@@ -199,7 +199,7 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
       const half = Math.min(2 * Math.atan2(2 * D, W), Math.PI * 0.35)
       const R = (W * 0.46) / Math.sin(half)
       const cz = R - D * 0.42
-      // Wide, heavily overlapping segments (~0.4 m along the arc) read as one cushion.
+      // Segments about 0.4 m along the arc.
       const arc = R * 2 * half
       const n = Math.max(7, Math.min(12, Math.round(arc / 0.38)))
       const step = (2 * half) / n
@@ -234,14 +234,17 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
         const backX = backR * s
         const backZ = cz - backR * c
         if (Math.abs(seatX) > hx || Math.abs(seatZ) > hz || Math.abs(backX) > hx || Math.abs(backZ) > hz) continue
-        // ~1.7× chord so neighbours fuse into a continuous seat and back ribbon.
-        const seatW = fitW(2 * seatR * Math.sin(step / 2) * 1.7, seatD, seatX, seatZ, θ)
-        const backW = fitW(2 * backR * Math.sin(step / 2) * 1.7, backT, backX, backZ, θ)
+        // three.js turns a box's x axis to (cos yaw, -sin yaw); the arc runs along (cos θ, sin θ).
+        const yaw = -θ
+        // The chord at each part's outer edge, a little over, so neighbours meet with no gap.
+        const chord = (r: number) => 2 * r * Math.sin(step / 2) * 1.05
+        const seatW = fitW(chord(seatR + seatD / 2), seatD, seatX, seatZ, yaw)
+        const backW = fitW(chord(R), backT, backX, backZ, yaw)
         if (seatW < 0.08 || backW < 0.08) continue
         out.push(
-          part(seatW, seatH, seatD, seatX, 0, seatZ, false, θ),
-          part(backW, backH, backT, backX, seatH, backZ, false, θ),
-          part(seatW * 0.9, 0.07 * H, seatD * 0.82, seatX, seatH, seatZ, true, θ),
+          part(seatW, seatH, seatD, seatX, 0, seatZ, false, yaw),
+          part(backW, backH, backT, backX, seatH, backZ, false, yaw),
+          part(seatW * 0.9, 0.07 * H, seatD * 0.82, seatX, seatH, seatZ, true, yaw),
         )
       }
       if (out.length === 0) {

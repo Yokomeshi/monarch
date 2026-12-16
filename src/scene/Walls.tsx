@@ -8,13 +8,13 @@ import { wallFootprints, type Footprint } from '../model/wallGeometry'
 import { wallMeshData } from '../model/wallMesh'
 import { CUT_HEIGHT, cutOpenings, cutWall } from '../model/cutaway'
 import type { Opening } from '../model/openings'
-import { distance, snapEnd, type Vec2, type Wall } from '../model/walls'
+import { endsAt, snapEnd, type Vec2, type Wall, type WallEnd } from '../model/walls'
 import { ScreenDot } from './ScreenDot'
 import { Surface } from './Surface'
 
 const MAX_CLICK_DRAG_PX = 4
 const GROUND = new Plane(new Vector3(0, 1, 0), 0)
-/** A drag this close to a wall end moves that end. */
+/** A press this close to a selected wall's end moves that end. */
 const END_REACH = 0.35
 /** A dragged end snaps onto another wall within this many metres. */
 const SNAP = 0.2
@@ -96,12 +96,13 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable 
     return g
   }, [wall, footprint, openings, cut])
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
-  const selectWall = useStore((s) => s.selectWall)
   const slideWall = useStore((s) => s.slideWall)
-  const updateWall = useStore((s) => s.updateWall)
-  /** The drag in progress: sliding the wall, or moving one end. */
-  const drag = useRef<{ kind: 'slide'; x: number; z: number } | { kind: 'end'; which: 'start' | 'end' } | null>(null)
+  const moveWallEnds = useStore((s) => s.moveWallEnds)
+  /** The drag in progress: sliding the wall, or moving one end with the ends of the walls that meet it. */
+  const drag = useRef<{ kind: 'slide'; x: number; z: number } | { kind: 'end'; ends: WallEnd[] } | null>(null)
   const ground = (e: ThreeEvent<PointerEvent>) => e.ray.intersectPlane(GROUND, new Vector3())
+  // A little above the wall's top, so seen from above the grip is nearer than the wall.
+  const gripHeight = (cut === null ? wall.height : Math.min(cut, wall.height)) + 0.05
 
   const onClick = onPick
     ? (e: ThreeEvent<MouseEvent>) => {
@@ -111,15 +112,16 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable 
       }
     : undefined
 
-  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
-    if (!draggable || e.button !== 0 || e.nativeEvent.shiftKey) return
+  /** Start sliding the wall (which null) or moving one of its ends with the walls that meet it there. */
+  const startDrag = (e: ThreeEvent<PointerEvent>, which: 'start' | 'end' | null) => {
+    // Only a selected wall drags: a drag that starts on any other wall still turns the camera.
+    if (!draggable || !selected || e.button !== 0 || e.nativeEvent.shiftKey) return
     const hit = ground(e)
     if (!hit) return
     e.stopPropagation()
-    selectWall(wall.id)
-    const at = { x: hit.x, z: hit.z }
-    const which = distance(at, wall.start) <= END_REACH ? 'start' : distance(at, wall.end) <= END_REACH ? 'end' : null
-    drag.current = which ? { kind: 'end', which } : { kind: 'slide', x: at.x, z: at.z }
+    drag.current = which
+      ? { kind: 'end', ends: endsAt(useStore.getState().walls, wall[which]) }
+      : { kind: 'slide', x: hit.x, z: hit.z }
     ;(e.target as Element).setPointerCapture(e.pointerId)
     if (controls) controls.enabled = false
   }
@@ -128,8 +130,8 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable 
     if (!hit || !drag.current) return
     const at = { x: hit.x, z: hit.z }
     if (drag.current.kind === 'end') {
-      const next = snapEnd(at, useStore.getState().walls, wall.id, SNAP)
-      updateWall(wall.id, { [drag.current.which]: next })
+      const { ends } = drag.current
+      moveWallEnds(ends, snapEnd(at, useStore.getState().walls, ends.map((x) => x.id), SNAP))
       return
     }
     // Slide across the wall, so a drag along it does not change its length.
@@ -157,7 +159,7 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable 
         castShadow
         receiveShadow
         onClick={onClick}
-        onPointerDown={draggable ? onPointerDown : undefined}
+        onPointerDown={draggable ? (e) => startDrag(e, null) : undefined}
         onPointerMove={draggable ? onPointerMove : undefined}
         onPointerUp={draggable ? endDrag : undefined}
         onLostPointerCapture={draggable ? endDrag : undefined}
@@ -171,6 +173,20 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable 
         <>
           <ScreenDot p={wall.start} color="#36c5f0" radiusPx={6} />
           <ScreenDot p={wall.end} color="#36c5f0" radiusPx={6} />
+          {/* Unseen grips round each end, the wall's full height, so a press at a corner reaches this wall and not the one meeting it. */}
+          {(['start', 'end'] as const).map((which) => (
+            <mesh
+              key={which}
+              position={[wall[which].x, gripHeight / 2, wall[which].z]}
+              onPointerDown={(e) => startDrag(e, which)}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onLostPointerCapture={endDrag}
+            >
+              <cylinderGeometry args={[END_REACH, END_REACH, gripHeight, 16]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+          ))}
         </>
       )}
     </group>
