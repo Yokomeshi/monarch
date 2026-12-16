@@ -183,78 +183,71 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
       ]
     },
   },
-  // Arc opening toward +z; outer curve is the back. Built in an inset of the stated
-  // box, then each segment is shrunk until its yawed corners stay inside.
+  // Arc opening toward +z (crescent). Overlapping yawed boxes so the seat reads as one
+  // continuous banquette and the back as a thin outer ribbon — not freestanding slabs.
   curvedSofa: {
     name: 'Curved sofa',
     size: { width: 2.2, depth: 1.1, height: 0.8 },
     color: '#7d8794',
     roughness: 1,
     parts: ({ width: W, depth: D, height: H }) => {
-      const seatH = 0.45 * H
-      const n = Math.max(5, Math.min(11, Math.round(W / 0.32)))
-      const inset = Math.min(W, D) * 0.08
-      const Wi = Math.max(0.05, W - 2 * inset)
-      const Di = Math.max(0.05, D - 2 * inset)
-      const backT = Math.min(0.14 * Di, 0.12, Di * 0.35)
-      const seatD0 = Math.max(0.02, Math.min(0.45 * Di, Di - backT - 0.02))
-      // Keep the arc under 180° so width peaks at the ends, not mid-span.
-      const half = Math.min(2 * Math.atan2(2 * Di, Wi), Math.PI * 0.4)
-      const R = (Wi / 2) / Math.sin(half)
-      // Pin the back to the rear of the inset box; a shallow arc need not fill the depth.
-      const cz = R - (D / 2 - inset)
+      const seatH = 0.42 * H
+      const backH = H - seatH
+      const backT = Math.min(0.14, 0.16 * D)
+      const seatD = Math.min(0.7, 0.5 * D, D - backT - 0.08)
+      // Mild crescent: half-angle from the footprint, capped so sin stays monotonic.
+      const half = Math.min(2 * Math.atan2(2 * D, W), Math.PI * 0.35)
+      const R = (W * 0.46) / Math.sin(half)
+      const cz = R - D * 0.42
+      // Wide, heavily overlapping segments (~0.4 m along the arc) read as one cushion.
+      const arc = R * 2 * half
+      const n = Math.max(7, Math.min(12, Math.round(arc / 0.38)))
       const step = (2 * half) / n
       const hx = W / 2
       const hz = D / 2
-      const fit = (w0: number, d0: number, x: number, z: number, yaw: number): [number, number] => {
-        let w = Math.max(1e-4, w0)
-        let d = Math.max(1e-4, d0)
-        // Centre must sit inside; otherwise no positive size fits.
-        if (Math.abs(x) > hx || Math.abs(z) > hz) return [1e-4, 1e-4]
+      /** Shrink along-arc width only; keep radial depth so parts stay sofa-shaped. */
+      const fitW = (w0: number, d: number, x: number, z: number, yaw: number): number => {
+        let w = w0
         const cos = Math.cos(yaw)
         const sin = Math.sin(yaw)
-        for (let k = 0; k < 24; k++) {
+        for (let k = 0; k < 20; k++) {
           let ok = true
           for (const lx of [-w / 2, w / 2]) {
             for (const lz of [-d / 2, d / 2]) {
-              if (Math.abs(x + lx * cos + lz * sin) > hx + 1e-12 || Math.abs(z - lx * sin + lz * cos) > hz + 1e-12) {
-                ok = false
-              }
+              if (Math.abs(x + lx * cos + lz * sin) > hx + 1e-12 || Math.abs(z - lx * sin + lz * cos) > hz + 1e-12) ok = false
             }
           }
-          if (ok) return [w, d]
-          w *= 0.85
-          d *= 0.85
+          if (ok) return w
+          w *= 0.9
         }
-        return [Math.max(1e-4, w), Math.max(1e-4, d)]
+        return w
       }
       const out: Part[] = []
       for (let i = 0; i < n; i++) {
         const θ = -half + step * (i + 0.5)
         const c = Math.cos(θ)
         const s = Math.sin(θ)
-        const seatR = Math.max(1e-4, R - backT - seatD0 / 2)
-        const backR = Math.max(1e-4, R - backT / 2)
+        const seatR = R - backT - seatD / 2
+        const backR = R - backT / 2
         const seatX = seatR * s
         const seatZ = cz - seatR * c
         const backX = backR * s
         const backZ = cz - backR * c
         if (Math.abs(seatX) > hx || Math.abs(seatZ) > hz || Math.abs(backX) > hx || Math.abs(backZ) > hz) continue
-        const [seatW, seatD] = fit(2 * seatR * Math.sin(step / 2) * 0.9, seatD0, seatX, seatZ, θ)
-        const [backW, backD] = fit(2 * backR * Math.sin(step / 2) * 0.9, backT, backX, backZ, θ)
-        const [cushW, cushD] = fit(seatW * 0.9, seatD * 0.8, seatX, seatZ, θ)
+        // ~1.7× chord so neighbours fuse into a continuous seat and back ribbon.
+        const seatW = fitW(2 * seatR * Math.sin(step / 2) * 1.7, seatD, seatX, seatZ, θ)
+        const backW = fitW(2 * backR * Math.sin(step / 2) * 1.7, backT, backX, backZ, θ)
+        if (seatW < 0.08 || backW < 0.08) continue
         out.push(
           part(seatW, seatH, seatD, seatX, 0, seatZ, false, θ),
-          part(backW, H - seatH, backD, backX, seatH, backZ, false, θ),
-          part(cushW, Math.max(1e-4, 0.08 * H), cushD, seatX, seatH, seatZ, true, θ),
+          part(backW, backH, backT, backX, seatH, backZ, false, θ),
+          part(seatW * 0.9, 0.07 * H, seatD * 0.82, seatX, seatH, seatZ, true, θ),
         )
       }
-      // Degenerate sizes: a short straight sofa still inside the box.
       if (out.length === 0) {
-        const d = Math.min(Di, seatD0 + backT)
         out.push(
-          part(Wi, seatH, d, 0, 0, -D / 2 + inset + d / 2),
-          part(Wi, H - seatH, backT, 0, seatH, -D / 2 + inset + backT / 2),
+          part(W * 0.9, seatH, seatD, 0, 0, 0),
+          part(W * 0.9, backH, backT, 0, seatH, -D / 2 + backT / 2),
         )
       }
       return out
