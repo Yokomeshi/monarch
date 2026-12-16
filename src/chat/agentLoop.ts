@@ -86,6 +86,10 @@ export interface PlanReadingKept {
   candidates?: DetectedWall[]
   /** For a traced plan: what looked unfinished. It is not built until the model has answered each. */
   flags?: string[]
+  /** Metres per pixel of the image as read, once the scale is known. */
+  metresPerPx?: number
+  /** The plan image, so building can put it under the model. */
+  image?: string
 }
 
 /** What the tools need beyond their own input. It outlives one message, so photos and models made from them stay known. */

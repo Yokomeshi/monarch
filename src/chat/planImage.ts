@@ -2,7 +2,7 @@
 
 import { readRaster } from '../plan/readRaster'
 import type { DetectedWall, Raster } from '../plan/detectWalls'
-import { describePlan, extentOf, inMetres, readPlan, type Calibration, type PlanReading, type PlanWall } from './floorPlan'
+import { describePlan, inMetres, readPlan, type Calibration, type PlanReading, type PlanWall } from './floorPlan'
 import { snapTrace, type Segment, type TracedOpening } from './tracePlan'
 
 /** The picture sent back is shrunk to this many pixels on its longest side. */
@@ -15,6 +15,8 @@ export interface PlanResult {
   plan?: PlanWall[]
   walls: DetectedWall[]
   size: { width: number; height: number }
+  /** Metres per pixel of the image as read, once the scale is known. */
+  metresPerPx?: number
   /** For a traced plan: what looks unfinished, each in pixels of the picture. */
   flags?: string[]
 }
@@ -28,6 +30,7 @@ const resultOf = async (url: string, raster: Raster, reading: PlanReading, text:
   plan: reading.plan,
   walls: reading.walls,
   size: { width: raster.width, height: raster.height },
+  metresPerPx: reading.metresPerPx,
 })
 
 /** Reads the plan at `url` and draws what was found on it. */
@@ -46,7 +49,7 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
   const k = 1 / overlayScale(raster)
   const scaled = (s: Segment) => s.map((n) => n * k) as Segment
   const trace = snapTrace(raster, walls.map(scaled), openings.map((o) => ({ ...o, span: scaled(o.span) })))
-  const reading = inMetres(trace.walls, trace.openings, scaleOf(trace.walls), [], trace.kinds)
+  const reading = inMetres(trace.walls, trace.openings, scaleOf(trace.walls), [], trace.kinds, raster)
   const notes = trace.notes.length ? `\nNot as traced: ${trace.notes.join('; ')}.` : ''
   const metres = reading.metresPerPx!
   const px = (s: number[]) => `[${s.map((n) => Math.round(n / k)).join(', ')}]`
@@ -61,10 +64,9 @@ export async function traceFloorPlan(url: string, walls: Segment[], openings: Tr
     ...trace.undrawn.map((n) => `the plan draws no line under your wall ${n}, so it shows no wall there: take it out, or trace the wall you meant where it is drawn. Where rooms are open to each other, leave them open.`),
     ...trace.loose.map((p) => `a wall ends at ${px(p)} and meets no other wall, so the room beside it is not closed: should it reach a wall, perhaps one you left out?`),
   ]
-  // Where a point of the picture is in the model, for placing what the plan draws inside the rooms.
-  const extent = extentOf(trace.walls)
+  // Where a point of the picture is in the model: the plan image is centred on the origin, as in the editor.
   const n = (v: number) => Number(v.toFixed(4))
-  const where = `\nA point at pixel (px, py) of the picture is at x = px * ${n(metres * k)} - ${n(((extent.x0 + extent.x1) / 2) * metres)}, z = py * ${n(metres * k)} - ${n(((extent.y0 + extent.y1) / 2) * metres)} in metres.`
+  const where = `\nA point at pixel (px, py) of the picture is at x = px * ${n(metres * k)} - ${n((raster.width / 2) * metres)}, z = py * ${n(metres * k)} - ${n((raster.height / 2) * metres)} in metres.`
   const [first, last] = [trace.walls.length - trace.added + 1, trace.walls.length]
   const added = trace.added
     ? `

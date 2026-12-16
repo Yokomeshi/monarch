@@ -77,6 +77,20 @@ test('T-junctions, sharp angles and collinear walls render without errors', asyn
   await settle(app)
 })
 
+test('a selected wall can be slid, and the walls joined to it stretch with it', async ({ app }) => {
+  await drawRoom(app)
+  const at = await topView(app)
+  await click(app, at(0, -2))
+  await expect(heading(app, 'Selected wall')).toBeVisible()
+  await app.mouse.move(at(0, -2).x, at(0, -2).y)
+  await app.mouse.down()
+  await app.mouse.move(at(0, -3).x, at(0, -3).y, { steps: 8 })
+  await app.mouse.up()
+  await expect(app.getByTestId('selected-length')).toHaveText('6.000 m')
+  await expect(app.getByTestId('wall-length')).toHaveText('22.000 m')
+  await expect(app.getByTestId('rooms')).toContainText('Room 1')
+})
+
 test('select a wall in 3D and edit it with the field and the slider', async ({ app }) => {
   await drawRoom(app)
   await expect(heading(app, 'New walls')).toBeVisible()

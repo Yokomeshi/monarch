@@ -91,7 +91,13 @@ test('walk through a room: look, move, stop at walls, and leave', async ({ app }
   await app.keyboard.press('Escape')
   await expect(walk).toHaveAttribute('aria-pressed', 'false')
   await expect(app.getByText('drag to look')).toHaveCount(0)
+  // Editor chrome returns: dark void in the 3D corners again.
+  await setView(app, '3D')
+  await settle(app)
+  const after = (await app.locator('canvas').boundingBox())!
+  expect((await colourAt(app, { x: after.x + 14, y: after.y + 14 }))[0], 'dark editor background again').toBeLessThan(90)
   // Back in Top view, where editing works again.
+  await setView(app, 'Top')
   await settle(app)
   await click(app, top(0, -2))
   await expect(app.getByRole('heading', { name: 'Selected wall' })).toBeVisible()

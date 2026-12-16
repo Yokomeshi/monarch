@@ -1,16 +1,23 @@
-import { useMemo } from 'react'
-import { BufferGeometry, DoubleSide, Float32BufferAttribute } from 'three'
-import type { ThreeEvent } from '@react-three/fiber'
+import { useMemo, useRef } from 'react'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Plane, Vector3 } from 'three'
+import { useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges } from '@react-three/drei'
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { useStore } from '../store'
 import { wallFootprints, type Footprint } from '../model/wallGeometry'
 import { wallMeshData } from '../model/wallMesh'
 import { CUT_HEIGHT, cutOpenings, cutWall } from '../model/cutaway'
 import type { Opening } from '../model/openings'
-import type { Vec2, Wall } from '../model/walls'
+import { distance, snapEnd, type Vec2, type Wall } from '../model/walls'
+import { ScreenDot } from './ScreenDot'
 import { Surface } from './Surface'
 
 const MAX_CLICK_DRAG_PX = 4
+const GROUND = new Plane(new Vector3(0, 1, 0), 0)
+/** A drag this close to a wall end moves that end. */
+const END_REACH = 0.35
+/** A dragged end snaps onto another wall within this many metres. */
+const SNAP = 0.2
 
 /** Extruded walls. Geometry and materials are rebuilt from the wall data whenever it changes. */
 export function Walls() {
@@ -41,6 +48,7 @@ export function Walls() {
           openings={openingsByWall.get(w.id) ?? NO_OPENINGS}
           cut={cut}
           selected={w.id === selectedWallId || alsoSelected.includes(w.id)}
+          draggable={tool === 'none'}
           onPick={
             tool === 'none'
               ? (_, shift) => (shift ? toggleSelected(w.id) : selectWall(w.id))
@@ -65,6 +73,8 @@ interface WallMeshProps {
   selected: boolean
   /** Called with the clicked point, in world metres. */
   onPick?: (point: Vec2, shift: boolean) => void
+  /** The wall can be slid, and its ends moved, while nothing else is being placed. */
+  draggable: boolean
 }
 
 /** How far along the wall's centreline a point is, from the wall's start. */
@@ -74,7 +84,7 @@ function distanceAlong(wall: Wall, point: Vec2): number {
   return ((point.x - wall.start.x) * dx + (point.z - wall.start.z) * dz) / Math.hypot(dx, dz)
 }
 
-function WallMesh({ wall, footprint, openings, cut, selected, onPick }: WallMeshProps) {
+function WallMesh({ wall, footprint, openings, cut, selected, onPick, draggable }: WallMeshProps) {
   const geometry = useMemo(() => {
     const { positions, uvs } = cut
       ? wallMeshData(cutWall(wall, cut), footprint, cutOpenings(openings, cut))
@@ -85,6 +95,14 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick }: WallMesh
     g.computeVertexNormals()
     return g
   }, [wall, footprint, openings, cut])
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
+  const selectWall = useStore((s) => s.selectWall)
+  const slideWall = useStore((s) => s.slideWall)
+  const updateWall = useStore((s) => s.updateWall)
+  /** The drag in progress: sliding the wall, or moving one end. */
+  const drag = useRef<{ kind: 'slide'; x: number; z: number } | { kind: 'end'; which: 'start' | 'end' } | null>(null)
+  const ground = (e: ThreeEvent<PointerEvent>) => e.ray.intersectPlane(GROUND, new Vector3())
+
   const onClick = onPick
     ? (e: ThreeEvent<MouseEvent>) => {
         if (e.delta > MAX_CLICK_DRAG_PX) return
@@ -93,12 +111,68 @@ function WallMesh({ wall, footprint, openings, cut, selected, onPick }: WallMesh
       }
     : undefined
 
+  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (!draggable || e.button !== 0 || e.nativeEvent.shiftKey) return
+    const hit = ground(e)
+    if (!hit) return
+    e.stopPropagation()
+    selectWall(wall.id)
+    const at = { x: hit.x, z: hit.z }
+    const which = distance(at, wall.start) <= END_REACH ? 'start' : distance(at, wall.end) <= END_REACH ? 'end' : null
+    drag.current = which ? { kind: 'end', which } : { kind: 'slide', x: at.x, z: at.z }
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    if (controls) controls.enabled = false
+  }
+  const onPointerMove = (e: ThreeEvent<PointerEvent>) => {
+    const hit = drag.current && ground(e)
+    if (!hit || !drag.current) return
+    const at = { x: hit.x, z: hit.z }
+    if (drag.current.kind === 'end') {
+      const next = snapEnd(at, useStore.getState().walls, wall.id, SNAP)
+      updateWall(wall.id, { [drag.current.which]: next })
+      return
+    }
+    // Slide across the wall, so a drag along it does not change its length.
+    const dx = wall.end.x - wall.start.x
+    const dz = wall.end.z - wall.start.z
+    const len = Math.hypot(dx, dz) || 1
+    const nx = -dz / len
+    const nz = dx / len
+    const move = (at.x - drag.current.x) * nx + (at.z - drag.current.z) * nz
+    if (Math.abs(move) < 1e-4) return
+    slideWall(wall.id, nx * move, nz * move)
+    drag.current = { kind: 'slide', x: at.x, z: at.z }
+  }
+  const endDrag = (e: ThreeEvent<PointerEvent>) => {
+    if (!drag.current) return
+    drag.current = null
+    ;(e.target as Element).releasePointerCapture(e.pointerId)
+    if (controls) controls.enabled = true
+  }
+
   return (
-    <mesh geometry={geometry} castShadow receiveShadow onClick={onClick}>
-      {/* Both faces cast shadows: with the far face alone, sunlight leaks in along the room's corners. */}
-      <Surface material={wall.material} shadowSide={DoubleSide} />
-      {/* The selection outline leaves the surface colour untouched, so materials can be judged. */}
-      {selected && <Edges color="#36c5f0" lineWidth={3} threshold={15} />}
-    </mesh>
+    <group>
+      <mesh
+        geometry={geometry}
+        castShadow
+        receiveShadow
+        onClick={onClick}
+        onPointerDown={draggable ? onPointerDown : undefined}
+        onPointerMove={draggable ? onPointerMove : undefined}
+        onPointerUp={draggable ? endDrag : undefined}
+        onLostPointerCapture={draggable ? endDrag : undefined}
+      >
+        {/* Both faces cast shadows: with the far face alone, sunlight leaks in along the room's corners. */}
+        <Surface material={wall.material} shadowSide={DoubleSide} />
+        {/* The selection outline leaves the surface colour untouched, so materials can be judged. */}
+        {selected && <Edges color="#36c5f0" lineWidth={3} threshold={15} />}
+      </mesh>
+      {selected && draggable && (
+        <>
+          <ScreenDot p={wall.start} color="#36c5f0" radiusPx={6} />
+          <ScreenDot p={wall.end} color="#36c5f0" radiusPx={6} />
+        </>
+      )}
+    </group>
   )
 }

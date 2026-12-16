@@ -7,6 +7,8 @@ import {
   scaleWalls,
   snapAlongRay,
   snapToPoint,
+  slideWalls,
+  snapEnd,
   snapToWall,
   wallLength,
   wallsFromChain,
@@ -126,5 +128,23 @@ describe('snapping to wall spans', () => {
     expect(diagonal.x).toBeCloseTo(2, 9)
     expect(diagonal.z).toBeCloseTo(0, 9)
     expect(snapAlongRay(p(1.5, -2), p(1.5, -1), walls, 0.1)).toBeNull()
+  })
+
+  it('slides a wall and stretches the walls joined to its ends', () => {
+    const room = wallsFromChain([p(0, 0), p(4, 0), p(4, 3), p(0, 3), p(0, 0)])
+    const right = room[1]
+    const moved = slideWalls(room, right.id, 1, 0)
+    expect(typeof moved).not.toBe('string')
+    const walls = moved as typeof room
+    expect(walls[1].start.x).toBe(5)
+    expect(walls[0].end.x).toBe(5)
+    expect(walls[2].start.x).toBe(5)
+    expect(walls[3]).toEqual(room[3])
+  })
+
+  it('snaps a dragged end onto another wall end', () => {
+    const walls = wallsFromChain([p(0, 0), p(4, 0), p(4, 3)])
+    expect(snapEnd(p(4.1, 0.05), walls, walls[1].id, 0.2)).toEqual(p(4, 0))
+    expect(snapEnd(p(2, 1), walls, walls[0].id, 0.2)).toEqual(p(2, 1))
   })
 })

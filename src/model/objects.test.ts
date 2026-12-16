@@ -7,27 +7,53 @@ import {
 const kinds = Object.keys(LIBRARY) as ObjectKind[]
 const p = (x: number, z: number) => ({ x, z })
 
+/** Axis-aligned bounds of a part, honouring yaw. */
+function partBounds({ size: [w, h, d], position: [x, y, z], yaw = 0 }: { size: number[]; position: number[]; yaw?: number }) {
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  const xs: number[] = []
+  const zs: number[] = []
+  for (const lx of [-w / 2, w / 2]) {
+    for (const lz of [-d / 2, d / 2]) {
+      xs.push(x + lx * c + lz * s)
+      zs.push(z - lx * s + lz * c)
+    }
+  }
+  return {
+    x0: Math.min(...xs),
+    x1: Math.max(...xs),
+    y0: y - h / 2,
+    y1: y + h / 2,
+    z0: Math.min(...zs),
+    z1: Math.max(...zs),
+  }
+}
+
 /** Every part must stay inside the object's stated size: that is what makes the sliders truthful. */
 function expectWithin(kind: ObjectKind, size: Size3, cabinet?: CabinetOptions) {
   const parts = objectParts({ ...createObject(kind, p(0, 0)), size, ...(cabinet && { cabinet }) })
   expect(parts.length).toBeGreaterThan(0)
   const eps = 1e-9
-  for (const { size: [w, h, d], position: [x, y, z] } of parts) {
+  for (const q of parts) {
+    const [w, h, d] = q.size
     expect(w, `${kind} part width`).toBeGreaterThan(0)
     expect(h, `${kind} part height`).toBeGreaterThan(0)
     expect(d, `${kind} part depth`).toBeGreaterThan(0)
-    expect(Math.abs(x) + w / 2, `${kind} x`).toBeLessThanOrEqual(size.width / 2 + eps)
-    expect(Math.abs(z) + d / 2, `${kind} z`).toBeLessThanOrEqual(size.depth / 2 + eps)
-    expect(y - h / 2, `${kind} bottom`).toBeGreaterThanOrEqual(-eps)
-    expect(y + h / 2, `${kind} top`).toBeLessThanOrEqual(size.height + eps)
+    const b = partBounds(q)
+    expect(b.x0, `${kind} x0`).toBeGreaterThanOrEqual(-size.width / 2 - eps)
+    expect(b.x1, `${kind} x1`).toBeLessThanOrEqual(size.width / 2 + eps)
+    expect(b.z0, `${kind} z0`).toBeGreaterThanOrEqual(-size.depth / 2 - eps)
+    expect(b.z1, `${kind} z1`).toBeLessThanOrEqual(size.depth / 2 + eps)
+    expect(b.y0, `${kind} bottom`).toBeGreaterThanOrEqual(-eps)
+    expect(b.y1, `${kind} top`).toBeLessThanOrEqual(size.height + eps)
   }
   return parts
 }
 
 describe('furniture library', () => {
-  it('has the eight starter pieces, four bathroom fixtures, a fridge, a stove, a fireplace and three cabinets, each with a name and a realistic default size', () => {
+  it('has the starter pieces, bathroom fixtures, appliances, a fireplace, cabinets and a curved sofa, each with a name and a realistic default size', () => {
     expect(kinds.sort()).toEqual([
-      'baseCabinet', 'bathtub', 'bed', 'bookshelf', 'chair', 'counter', 'desk', 'fireplace', 'fridge', 'shower', 'sink', 'sofa', 'stove', 'table', 'tallCabinet',
+      'baseCabinet', 'bathtub', 'bed', 'bookshelf', 'chair', 'counter', 'curvedSofa', 'desk', 'fireplace', 'fridge', 'shower', 'sink', 'sofa', 'stove', 'table', 'tallCabinet',
       'toilet', 'wallCabinet', 'wardrobe',
     ])
     for (const kind of kinds) {
@@ -53,11 +79,22 @@ describe('furniture library', () => {
   it.each(kinds)('%s reaches its full width, depth and height', (kind) => {
     const size = LIBRARY[kind].size
     const parts = expectWithin(kind, size)
-    const reach = (axis: 0 | 1 | 2, dim: 0 | 1 | 2) =>
-      Math.max(...parts.map((q) => q.position[axis] + q.size[dim] / 2)) - Math.min(...parts.map((q) => q.position[axis] - q.size[dim] / 2))
-    expect(reach(0, 0)).toBeCloseTo(size.width, 9)
-    expect(reach(1, 1)).toBeCloseTo(size.height, 9)
-    expect(reach(2, 2)).toBeCloseTo(size.depth, 9)
+    const xs = parts.flatMap((q) => { const b = partBounds(q); return [b.x0, b.x1] })
+    const ys = parts.flatMap((q) => { const b = partBounds(q); return [b.y0, b.y1] })
+    const zs = parts.flatMap((q) => { const b = partBounds(q); return [b.z0, b.z1] })
+    const spanX = Math.max(...xs) - Math.min(...xs)
+    const spanY = Math.max(...ys) - Math.min(...ys)
+    const spanZ = Math.max(...zs) - Math.min(...zs)
+    // Curved segments are inset so yawed corners stay inside; they still fill most of the box.
+    if (kind === 'curvedSofa') {
+      expect(spanX).toBeGreaterThan(size.width * 0.75)
+      expect(spanY).toBeCloseTo(size.height, 9)
+      expect(spanZ).toBeGreaterThan(size.depth * 0.75)
+      return
+    }
+    expect(spanX).toBeCloseTo(size.width, 9)
+    expect(spanY).toBeCloseTo(size.height, 9)
+    expect(spanZ).toBeCloseTo(size.depth, 9)
   })
 
   it('a table keeps thin legs when it is made wider', () => {

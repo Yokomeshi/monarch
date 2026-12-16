@@ -119,7 +119,7 @@ function ObjectModel({ object, selected, clashing, interactive }: ObjectModelPro
       </mesh>
       {object.kind === 'model' && <ImportedModel object={object} />}
       {parts.map((part, i) => (
-        <mesh key={i} position={part.position} castShadow receiveShadow>
+        <mesh key={i} position={part.position} rotation-y={part.yaw ?? 0} castShadow receiveShadow>
           <boxGeometry args={part.size} />
           {part.accent ? (
             <meshStandardMaterial color={accent} roughness={object.material.roughness} />

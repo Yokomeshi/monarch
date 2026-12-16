@@ -91,6 +91,17 @@ describe('readPlan', () => {
     expect(readPlan(shell(), { axis: 'width', metres: 10 }).furniture).toEqual([]) // none drawn: the walls are not furniture
   })
 
+  it('places walls and furniture about the middle of the image, even when the drawing sits off to one side', () => {
+    const table: [number, number, number, number][] = [[700, 600, 220, 2], [700, 688, 220, 2], [700, 600, 2, 90], [918, 600, 2, 90]]
+    const shifted = plan(1200, 900, [...SHELL, ...table].map(([x, y, w, h]) => [x + 80, y + 40, w, h]))
+    const r = readPlan(shifted, { axis: 'width', metres: 10 })
+    const top = r.plan!.find((w) => w.start[1] === w.end[1] && w.start[1] < 0)!
+    expect(top.start[1]).toBeCloseTo(-3.02, 1) // (148 - 450) px at 1 cm a pixel
+    expect(top.start[0]).toBeCloseTo(-4.12, 1) // (188 - 600) px
+    expect(r.furniture![0].center[0]).toBeCloseTo(2.9, 1) // middle (890, 685) px about (600, 450)
+    expect(r.furniture![0].center[1]).toBeCloseTo(2.35, 1)
+  })
+
   it('finds nothing on a blank page', () => {
     const r = readPlan(plan(400, 300, []), { axis: 'width', metres: 5 })
     expect(r.walls).toEqual([])

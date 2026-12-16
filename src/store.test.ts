@@ -99,6 +99,19 @@ describe('wall editing', () => {
     expect(store().walls.map((w) => w.material.color)).toEqual([PRESETS[3].color, PRESETS[3].color])
   })
 
+  it('sliding a wall stretches the walls joined to it', () => {
+    const [a, b] = drawL()
+    store().slideWall(b.id, 1, 0)
+    expect(store().walls.find((w) => w.id === b.id)!.start.x).toBe(5)
+    expect(store().walls.find((w) => w.id === a.id)!.end.x).toBe(5)
+  })
+
+  it('refuses to move a wall end onto the other end', () => {
+    const [a] = drawL()
+    store().updateWall(a.id, { end: a.start })
+    expect(store().walls.find((w) => w.id === a.id)!.end).toEqual(p(4, 0))
+  })
+
   it('deleting the selected wall clears the selection', () => {
     const [a, b] = drawL()
     store().selectWall(a.id)
@@ -580,6 +593,22 @@ describe('cost rates', () => {
     store().setCostRate('door', 1)
     store().loadProject(text)
     expect(store().costRates.door).toBe(525)
+  })
+})
+
+describe('textures', () => {
+  it('saves a texture whose id is __proto__ without dropping it', async () => {
+    const image = 'data:image/png;base64,AAAA'
+    // Own key via defineProperty — object literals treat __proto__ as a prototype setter.
+    const textures = Object.create(null) as Record<string, { url: string; name: string }>
+    Object.defineProperty(textures, '__proto__', { value: { url: image, name: 'evil.png' }, enumerable: true, writable: true, configurable: true })
+    useStore.setState({
+      textures,
+      roomDefaults: { ...ROOM_DEFAULTS, floor: { ...ROOM_DEFAULTS.floor, textureId: '__proto__', pattern: null } },
+    })
+    const saved = JSON.parse(await store().saveProject())
+    expect(Object.hasOwn(saved.textures, '__proto__')).toBe(true)
+    expect(Object.getOwnPropertyDescriptor(saved.textures, '__proto__')?.value).toEqual({ name: 'evil.png', image })
   })
 })
 

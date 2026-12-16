@@ -109,14 +109,14 @@ export function readPlan(raster: Raster, calibration?: Calibration): PlanReading
   }
   if (metresPerPx === undefined) return { walls: found.walls, outlines: [], openings: [], extentPx: { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 } }
   if (found.walls.length === 0) return { walls: [], outlines: [], openings: [], extentPx: { width: 0, depth: 0 } }
-  return inMetres(found.walls, openingGaps(found.gaps, metresPerPx), metresPerPx, detectOutlines(raster, found.walls, metresPerPx))
+  return inMetres(found.walls, openingGaps(found.gaps, metresPerPx), metresPerPx, detectOutlines(raster, found.walls, metresPerPx), undefined, raster)
 }
 
-/** Walls and the openings in them, in pixels, as a reading in metres at `k` metres per pixel. `kinds` says what each opening is, if that is known. */
-export function inMetres(walls: DetectedWall[], openings: DetectedGap[], k: number, outlines: OutlineBox[] = [], kinds?: ('door' | 'window')[]): PlanReading {
+/** Walls and the openings in them, in pixels, as a reading in metres at `k` metres per pixel. `kinds` says what each opening is, if that is known. `image` is the plan's size in pixels: (0, 0) is its middle, as in the editor. */
+export function inMetres(walls: DetectedWall[], openings: DetectedGap[], k: number, outlines: OutlineBox[], kinds: ('door' | 'window')[] | undefined, image: { width: number; height: number }): PlanReading {
   const extent = extentOf(walls)
   const extentPx = { width: extent.x1 - extent.x0, depth: extent.y1 - extent.y0 }
-  const [cx, cy] = [(extent.x0 + extent.x1) / 2, (extent.y0 + extent.y1) / 2]
+  const [cx, cy] = [image.width / 2, image.height / 2]
   const at = (p: { x: number; y: number }): [number, number] => [mm((p.x - cx) * k), mm((p.y - cy) * k)]
   return {
     walls,

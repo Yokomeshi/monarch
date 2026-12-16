@@ -31,10 +31,18 @@ const PX_WALLS = [
   { start: { x: 100, y: 0 }, end: { x: 600, y: 0 }, thickness: 16 },
 ]
 
-const context = (): AssistantContext => ({ password: 'pw', photos: ['data:image/jpeg;base64,SMALL'], plans: ['data:image/jpeg;base64,LARGE'], renders: 0, readings: new Map() })
+const context = (extra: Partial<AssistantContext> = {}): AssistantContext => ({
+  password: 'pw',
+  photos: ['data:image/jpeg;base64,SMALL'],
+  plans: ['data:image/jpeg;base64,LARGE'],
+  renders: 0,
+  readings: new Map(),
+  finishOnly: false,
+  ...extra,
+})
 
 beforeEach(() => {
-  useStore.setState({ walls: [], openings: [], objects: [] })
+  useStore.setState({ walls: [], openings: [], objects: [], plan: null, roomMaterials: {}, textures: {} })
   vi.mocked(renderPhotoreal).mockClear()
 })
 
@@ -49,6 +57,100 @@ describe('runAssistantTool', () => {
     expect(useStore.getState().walls).toHaveLength(1)
     expect(await runAssistantTool('delete_wall', { id: 'nope' }, context())).toMatchObject({ is_error: true, content: expect.stringContaining('There is no wall') })
     expect(await runAssistantTool('fly', {}, context())).toMatchObject({ is_error: true })
+  })
+
+  it('lays an attached photo on a room floor via set_room_finish', async () => {
+    const ctx = context()
+    const room = {
+      walls: [
+        { start: [0, 0], end: [4, 0] },
+        { start: [4, 0], end: [4, 3] },
+        { start: [4, 3], end: [0, 3] },
+        { start: [0, 3], end: [0, 0] },
+      ],
+    }
+    await runAssistantTool('add_walls', room, ctx)
+    expect(await runAssistantTool('set_room_finish', { room: 1, part: 'floor', photo: 1, tile_size: 0.3 }, ctx)).toMatchObject({
+      content: "Room 1's floor is now #ffffff, photo.",
+    })
+    const floor = Object.values(useStore.getState().roomMaterials)[0].floor
+    expect(floor.textureId).toBeTruthy()
+    expect(useStore.getState().textures[floor.textureId!].url).toBe(ctx.photos[0])
+    expect(floor).toMatchObject({ pattern: null, tileSize: 0.3 })
+    expect(await runAssistantTool('set_room_finish', { room: 1, part: 'ceiling', photo: 1 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('photo is only for a floor'),
+    })
+    expect(await runAssistantTool('set_room_finish', { room: 1, part: 'floor', photo: 9 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('There is no photo 9'),
+    })
+    expect(await runAssistantTool('set_room_finish', { part: 'floor', photo: 1 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('photo requires a room number'),
+    })
+    expect(await runAssistantTool('paint_walls', { photo: 1 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('photo requires a room number'),
+    })
+    // A model-supplied textureId is dropped; without photo (or other finish fields) the call fails.
+    expect(await runAssistantTool('set_room_finish', { room: 1, part: 'floor', textureId: floor.textureId }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('Give a color'),
+    })
+
+    expect(await runAssistantTool('paint_walls', { room: 1, photo: 1, tile_size: 0.5 }, ctx)).toMatchObject({
+      content: expect.stringContaining('with a photo'),
+    })
+    expect(useStore.getState().walls[0].material.textureId).toBe(floor.textureId)
+    expect(Object.keys(useStore.getState().textures)).toHaveLength(1)
+    expect(await runAssistantTool('get_scene', {}, ctx)).toMatchObject({
+      content: expect.stringContaining('photo (0.5 m)'),
+    })
+  })
+
+  it('refuses layout deletes and moves while matching a pinned room photo', async () => {
+    const ctx = context({ finishOnly: true })
+    await runAssistantTool(
+      'add_walls',
+      {
+        walls: [
+          { start: [0, 0], end: [4, 0] },
+          { start: [4, 0], end: [4, 3] },
+          { start: [4, 3], end: [0, 3] },
+          { start: [0, 3], end: [0, 0] },
+        ],
+      },
+      context(),
+    )
+    const id = useStore.getState().walls[0].id.slice(0, 6)
+    expect(await runAssistantTool('delete_wall', { id }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('room photo to match finishes'),
+    })
+    expect(await runAssistantTool('move_wall', { id, dx: 1, dz: 0 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('room photo to match finishes'),
+    })
+    expect(await runAssistantTool('update_wall', { id, start: [0, 0], end: [5, 0] }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('move or resize wall refused'),
+    })
+    expect(await runAssistantTool('add_opening', { wall: id, type: 'door', position: 1 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('add opening refused'),
+    })
+    expect(await runAssistantTool('build_plan', { photo: 1 }, ctx)).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('build plan refused'),
+    })
+    // Recolour and room finishes still work.
+    expect(await runAssistantTool('update_wall', { id, color: '#112233' }, ctx)).toMatchObject({
+      content: expect.stringContaining('colour #112233'),
+    })
+    expect(await runAssistantTool('paint_walls', { room: 1, color: '#aabbcc' }, ctx)).toMatchObject({
+      content: expect.stringContaining('Painted'),
+    })
   })
 
   it('looks at the 3D view', async () => {
@@ -89,6 +191,10 @@ describe('runAssistantTool', () => {
     const { walls, openings } = useStore.getState()
     expect(walls.map((w) => w.thickness)).toEqual([0.2, 0.2, 0.2])
     expect(openings.map((o) => [o.type, o.width])).toEqual([['door', 0.9], ['window', 1.2]])
+    const shown = useStore.getState().plan
+    expect(shown).toMatchObject({ name: 'Floor plan', widthPx: 2048, heightPx: 600, calibrated: true, url: 'data:image/jpeg;base64,LARGE' })
+    expect(shown!.metresPerPx).toBeCloseTo(0.01) // the first wall is 4 m long over 400 px
+    expect(walls[0].start).toEqual({ x: -2, z: -1.5 })
   })
 
   it('gives a door read too narrow a width one can walk through', async () => {

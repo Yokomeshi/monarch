@@ -135,3 +135,41 @@ export function scaleWalls(walls: Wall[], factor: number): Wall[] {
   const s = (p: Vec2) => ({ x: p.x * factor, z: p.z * factor })
   return walls.map((w) => ({ ...w, start: s(w.start), end: s(w.end) }))
 }
+
+/** Wall ends this close to a moved wall are joined to it, and move with it. */
+const JOINED = 0.02
+
+/**
+ * Slide a wall by dx and dz. The ends of walls joined to it move too, so rooms stay closed.
+ * Returns the new walls, or a message if a joined wall would be squashed to nothing.
+ */
+export function slideWalls(walls: Wall[], id: string, dx: number, dz: number): Wall[] | string {
+  const wall = walls.find((w) => w.id === id)
+  if (!wall) return 'There is no wall to move.'
+  if (dx === 0 && dz === 0) return 'Give a distance to move the wall.'
+  const shift = (p: Vec2) => ({ x: p.x + dx, z: p.z + dz })
+  const joined = (p: Vec2) => distance(p, closestPointOnSegment(p, wall.start, wall.end)) <= JOINED
+  const next = walls.map((w) => {
+    if (w.id === wall.id) return { ...w, start: shift(w.start), end: shift(w.end) }
+    const [a, b] = [joined(w.start), joined(w.end)]
+    if (!a && !b) return w
+    return { ...w, start: a ? shift(w.start) : w.start, end: b ? shift(w.end) : w.end }
+  })
+  if (next.some((w) => wallLength(w) < 0.05)) return 'That would squash a joined wall to nothing. Move it less, or delete that wall first.'
+  return next
+}
+
+/** Snap a dragged wall end onto a nearby end or centre-line of another wall. */
+export function snapEnd(p: Vec2, walls: Wall[], ignoreId: string, tolerance: number): Vec2 {
+  const others = walls.filter((w) => w.id !== ignoreId)
+  let best: Vec2 | null = null
+  let bestDist = tolerance
+  for (const end of endpoints(others)) {
+    const d = distance(p, end)
+    if (d <= bestDist) {
+      best = end
+      bestDist = d
+    }
+  }
+  return best ?? snapToWall(p, others, tolerance) ?? p
+}

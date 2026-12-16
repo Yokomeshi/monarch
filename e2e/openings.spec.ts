@@ -85,10 +85,14 @@ test('a door is a real opening in 3D, selectable through the doorway, and is sav
   await click(app, top(8, 8)) // deselect, so no outline is in the way
   await setView(app, '3D')
   ;[r, , b] = await colourAt(app, doorway)
-  expect(r, 'through the doorway: the wood floor or the door leaf, not the wall').toBeGreaterThan(b + 25)
+  // Deselected in 3D: the leaf sits closed in the jamb (wood), not the wall paint.
+  expect(r, 'closed door leaf in the jamb, not the wall').toBeGreaterThan(b + 25)
 
   await click(app, doorway)
   await expect(heading(app, 'Selected door')).toBeVisible()
+  // Selected: the leaf swings open with its arc, so the doorway shows floor or open leaf.
+  ;[r, , b] = await colourAt(app, doorway)
+  expect(r, 'selected door is drawn open').toBeGreaterThan(b + 25)
 
   const path = testInfo.outputPath('door.json')
   const [download] = await Promise.all([app.waitForEvent('download'), app.getByRole('button', { name: 'Save…' }).click()])

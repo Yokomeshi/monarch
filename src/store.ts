@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Units } from './units'
 import { metresPerPixel, type Px } from './plan/geometry'
 import {
-  closestPointOnSegment, distance, scaleWalls, wallsFromChain, WALL_DEFAULTS, type Vec2, type Wall, type WallProps,
+  closestPointOnSegment, distance, scaleWalls, slideWalls, wallsFromChain, WALL_DEFAULTS, type Vec2, type Wall, type WallProps,
 } from './model/walls'
 
 import { parseProject, PROJECT_VERSION, usedTextureIds, type ProjectFile } from './project'
@@ -152,6 +152,8 @@ interface State {
   redo: () => void
   setTool: (tool: Tool) => void
   loadPlan: (file: File) => Promise<void>
+  /** Put a plan image under the model, already scaled, so the walls can be checked against the drawing. */
+  showPlan: (plan: Plan) => void
   addCalibrationPoint: (p: Px) => void
   setCalibrationPreview: (p: Px | null) => void
   applyCalibration: (metres: number) => void
@@ -185,7 +187,9 @@ interface State {
   toggleSelected: (id: string) => void
   /** Removes everything selected, as one step to undo. */
   deleteSelected: () => void
-  updateWall: (id: string, props: Partial<WallProps>) => void
+  updateWall: (id: string, props: Partial<Omit<Wall, 'id'>>) => void
+  /** Slide a wall. Joined walls stretch with it. Does nothing if that would squash a wall. */
+  slideWall: (id: string, dx: number, dz: number) => void
   deleteWall: (id: string) => void
   setWallDefaults: (props: Partial<WallProps>) => void
   applyDefaultsToAll: () => void
@@ -227,6 +231,8 @@ interface State {
   setCutaway: (on: boolean) => void
   /** Load an image as a texture and return its id. */
   addTexture: (file: File) => Promise<string>
+  /** Register an already-known image URL (data or blob) as a texture and return its id. */
+  addTextureUrl: (url: string, name: string) => string
   /** The whole project as the text of a project file. */
   saveProject: () => Promise<string>
   /** Replace the project with a saved one. Throws, changing nothing, if the file is invalid. */
@@ -364,6 +370,20 @@ export const useStore = create<State>()((set, get) => ({
       calibrationPoints: [],
       calibrationLine: null,
       draft: [],
+      ...NO_SUGGESTION,
+      frameExtent: null,
+      frameRequest: s.frameRequest + 1,
+    }))
+  },
+
+  showPlan: (plan) => {
+    const previous = get().plan
+    if (previous && previous.url !== plan.url) revoke(previous.url)
+    set((s) => ({
+      plan,
+      calibrationPoints: [],
+      calibrationPreview: null,
+      calibrationLine: null,
       ...NO_SUGGESTION,
       frameExtent: null,
       frameRequest: s.frameRequest + 1,
@@ -664,8 +684,18 @@ export const useStore = create<State>()((set, get) => ({
   setShowCeilings: (showCeilings) => set({ showCeilings }),
   setCutaway: (cutaway) => set({ cutaway }),
 
-  updateWall: (id, props) =>
-    set((s) => ({ walls: s.walls.map((w) => (w.id === id ? { ...w, ...props } : w)) })),
+  updateWall: (id, props) => {
+    const current = get().walls.find((w) => w.id === id)
+    if (!current) return
+    const next = { ...current, ...props }
+    if ((props.start !== undefined || props.end !== undefined) && distance(next.start, next.end) < 0.05) return
+    set((s) => ({ walls: s.walls.map((w) => (w.id === id ? next : w)) }))
+  },
+
+  slideWall: (id, dx, dz) => {
+    const walls = slideWalls(get().walls, id, dx, dz)
+    if (typeof walls !== 'string') set({ walls })
+  },
 
   deleteWall: (id) =>
     set((s) => ({
@@ -693,8 +723,18 @@ export const useStore = create<State>()((set, get) => ({
       URL.revokeObjectURL(url)
       throw err
     }
+    return get().addTextureUrl(url, file.name)
+  },
+
+  addTextureUrl: (url, name) => {
+    if (!url.startsWith('data:image/') && !url.startsWith('blob:')) {
+      throw new Error('Texture URL must be a data:image/… or blob: URL.')
+    }
+    // Same URL → same id, so re-applying a photo finish does not orphan textures.
+    const existing = Object.entries(get().textures).find(([, t]) => t.url === url)
+    if (existing) return existing[0]
     const id = crypto.randomUUID()
-    set((s) => ({ textures: { ...s.textures, [id]: { url, name: file.name } } }))
+    set((s) => ({ textures: { ...s.textures, [id]: { url, name } } }))
     return id
   },
 
@@ -718,13 +758,14 @@ export const useStore = create<State>()((set, get) => ({
       walls,
       openings,
       objects,
-      models: {},
+      // Null prototype so a texture/model id of "__proto__" is stored as a key, not a prototype setter.
+      models: Object.create(null),
       sun,
       lights,
       costRates,
       wallDefaults,
       rooms,
-      textures: {},
+      textures: Object.create(null),
     }
     for (const id of new Set(objects.map((o) => o.modelId))) {
       const m = id && get().models[id]
