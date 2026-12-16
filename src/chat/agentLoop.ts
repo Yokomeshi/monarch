@@ -173,8 +173,8 @@ export async function floorPlanTool(input: Record<string, unknown>, ctx: Pick<To
     if (!clear) throw new Error('Those two walls do not face each other. Pick two parallel walls on opposite sides of the room.')
     calibration = { metresPerPx: room / clear }
   }
-  const { text, overlay, plan, walls, size } = await readFloorPlan(url, calibration, howToBuild)
-  ctx.readings?.set(number, { plan, walls, size, excluded: new Set() })
+  const { text, overlay, plan, walls, size, metresPerPx } = await readFloorPlan(url, calibration, howToBuild)
+  ctx.readings?.set(number, { plan, walls, size, excluded: new Set(), metresPerPx })
   return [
     { type: 'text', text: PLAN_CAPTION },
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: overlay.split(',')[1] ?? '' } },

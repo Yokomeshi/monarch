@@ -671,6 +671,15 @@ describe('undo and redo', () => {
     expect(store().walls).toHaveLength(1)
   })
 
+  it('leaving the wall tool with nothing left to draw adds no step to undo', () => {
+    store().setTool('wall')
+    drawL()
+    later()
+    store().setTool('none')
+    store().undo()
+    expect(store().walls).toEqual([])
+  })
+
   it('treats changes in quick succession, such as dragging a slider, as one step', () => {
     const [a] = drawL()
     later()

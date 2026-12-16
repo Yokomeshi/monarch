@@ -159,9 +159,29 @@ export function slideWalls(walls: Wall[], id: string, dx: number, dz: number): W
   return next
 }
 
-/** Snap a dragged wall end onto a nearby end or centre-line of another wall. */
-export function snapEnd(p: Vec2, walls: Wall[], ignoreId: string, tolerance: number): Vec2 {
-  const others = walls.filter((w) => w.id !== ignoreId)
+/** One end of one wall. */
+export interface WallEnd {
+  id: string
+  which: 'start' | 'end'
+}
+
+/** Every wall end at p: the corner there, so the walls meeting at it can move together. */
+export function endsAt(walls: Wall[], p: Vec2): WallEnd[] {
+  return walls.flatMap((w) => (['start', 'end'] as const).filter((which) => distance(w[which], p) <= JOINED).map((which) => ({ id: w.id, which })))
+}
+
+/** Move the given wall ends to p. Returns null if that would squash one of those walls to nothing. */
+export function moveEnds(walls: Wall[], ends: WallEnd[], p: Vec2): Wall[] | null {
+  const next = walls.map((w) => {
+    const mine = ends.filter((e) => e.id === w.id)
+    return mine.length ? { ...w, ...Object.fromEntries(mine.map((e) => [e.which, p])) } : w
+  })
+  return next.some((w, i) => w !== walls[i] && wallLength(w) < 0.05) ? null : next
+}
+
+/** Snap a dragged wall end onto a nearby end or centre-line of another wall, leaving out the walls being moved. */
+export function snapEnd(p: Vec2, walls: Wall[], ignoreIds: string[], tolerance: number): Vec2 {
+  const others = walls.filter((w) => !ignoreIds.includes(w.id))
   let best: Vec2 | null = null
   let bestDist = tolerance
   for (const end of endpoints(others)) {

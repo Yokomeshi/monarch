@@ -8,7 +8,7 @@ import { SCENE_TOOL_NAMES } from './sceneTools'
 vi.mock('../ai/renderClient', () => ({ renderPhotoreal: vi.fn(async () => 'data:image/png;base64,RENDER') }))
 vi.mock('../scene/Capture', () => ({ captureView: vi.fn((side: number) => `data:image/jpeg;base64,VIEW${side}`) }))
 vi.mock('../chat/planImage', () => {
-  const result = async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS, size: { width: 2048, height: 600 } })
+  const result = async () => ({ text: 'Found 4 walls.', overlay: 'data:image/jpeg;base64,OVERLAY', plan: PLAN, walls: PX_WALLS, size: { width: 2048, height: 600 }, metresPerPx: 0.01 })
   return { readFloorPlan: vi.fn(result), traceFloorPlan: vi.fn(result), overlayScale: () => 0.5 }
 })
 import { renderPhotoreal } from '../ai/renderClient'
@@ -193,7 +193,7 @@ describe('runAssistantTool', () => {
     expect(openings.map((o) => [o.type, o.width])).toEqual([['door', 0.9], ['window', 1.2]])
     const shown = useStore.getState().plan
     expect(shown).toMatchObject({ name: 'Floor plan', widthPx: 2048, heightPx: 600, calibrated: true, url: 'data:image/jpeg;base64,LARGE' })
-    expect(shown!.metresPerPx).toBeCloseTo(0.01) // the first wall is 4 m long over 400 px
+    expect(shown!.metresPerPx).toBe(0.01) // the reading's own scale, not one wall's length over its pixels
     expect(walls[0].start).toEqual({ x: -2, z: -1.5 })
   })
 

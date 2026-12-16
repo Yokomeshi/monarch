@@ -74,7 +74,7 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
     if (!clear) throw new Error('between_walls must be the numbers, in your walls list (the first is 1), of two parallel walls on opposite sides of the room.')
     return metres / clear
   }
-  const { text, overlay, plan, walls: placed, size, flags: unfinished = [] } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
+  const { text, overlay, plan, walls: placed, size, metresPerPx, flags: unfinished = [] } = await traceFloorPlan(url, walls, openings, scaleOf, TRACED)
   const found = ctx.readings.get(number)?.candidates ?? []
   // A candidate is traced if a wall lies along most of it.
   const across = (w: DetectedWall) => w.start.y === w.end.y
@@ -91,7 +91,7 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
     ...unfinished,
     ...untraced.map((c) => `read_floor_plan found a line at [${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}] that no wall of yours lies along: a wall you missed? Closets, kitchens and short stubs are easy to miss.`),
   ]
-  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found, flags, metresPerPx: placed[0] && plan?.[0] ? metresOf(placed[0], plan[0]) : undefined, image: url })
+  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found, flags, metresPerPx, image: url })
   const hint = flags.length ? `\n${OPEN_POINTS}\n${flags.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : ''
   return [
     { type: 'text', text: PLAN_CAPTION },
@@ -113,13 +113,6 @@ const MIN_DOOR = 0.7
 
 /** add_walls takes this many walls in one call. */
 const WALLS_AT_ONCE = 80
-
-/** Metres per pixel, from a wall's length in the image and in the reading. */
-function metresOf(px: DetectedWall, wall: { start: [number, number]; end: [number, number] }): number | undefined {
-  const pixels = Math.hypot(px.end.x - px.start.x, px.end.y - px.start.y)
-  const metres = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
-  return pixels > 0 && metres > 0 ? metres / pixels : undefined
-}
 
 /** Put the plan image under the model, scaled, so the walls sit on the drawing. */
 function showReading(reading: PlanReadingKept) {
@@ -260,7 +253,6 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       if (reading) {
         reading.candidates = reading.walls
         reading.image = ctx.plans[Number(input.photo) - 1]
-        reading.metresPerPx = reading.walls[0] && reading.plan?.[0] ? metresOf(reading.walls[0], reading.plan[0]) : reading.metresPerPx
       }
       return { content: Array.isArray(content) && reading ? [...content, { type: 'text', text: candidates(reading) }] : content }
     }
