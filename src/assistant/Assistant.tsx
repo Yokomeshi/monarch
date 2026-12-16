@@ -124,7 +124,7 @@ export function Assistant() {
   // The plan picture whose walls are being reviewed, and a count that redraws it when a wall is clicked.
   const [reviewing, setReviewing] = useState<{ src: string; photo: number } | null>(null)
   const [, setClicks] = useState(0)
-  const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0, readings: new Map() }), [])
+  const ctx = useMemo<AssistantContext>(() => ({ password: '', photos: [], plans: [], renders: 0, readings: new Map(), finishOnly: false }), [])
   const log = useRef<HTMLDivElement>(null)
   const shown = useMemo(() => messages.flatMap(lines), [messages])
   // Only the newest picture of a plan matches the walls kept from its last reading.
@@ -164,36 +164,42 @@ export function Assistant() {
     ctx.photos.push(...attached.map((a) => a.photo))
     ctx.plans.push(...attached.map((a) => a.plan))
     ctx.renders = 0
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const conversation = { password: ctx.password, app: 'editor' as const, maxSteps: MAX_STEPS, runTool: (name: string, input: Record<string, unknown>) => runAssistantTool(name, input, ctx) }
-        const { messages: done, stoppedEarly, stopReason } = await converse(messages, attached.length ? content : message, conversation, setMessages)
-        setMessages(done)
-        if (stoppedEarly) setError('Stopped after many steps. Send another message to continue.')
-        // A reply cut off for length, or an empty one, would otherwise end in silence.
-        else if (stopReason === 'max_tokens') setError('The reply was too long and was cut off. Ask for a smaller step.')
-        else if (lines(done[done.length - 1], done.length - 1, done).length === 0) setError(`Claude stopped without answering${stopReason ? ` (${stopReason})` : ''}. Send "continue" to carry on.`)
-        break
-      } catch (err) {
-        if (err instanceof AgentError && err.status === 401 && attempt === 0) {
-          const entered = window.prompt('Enter the access password')
-          if (entered) {
-            ctx.password = entered
-            useStore.getState().setAccessPassword(entered)
-            continue
+    // Pinned room photo → finish-match only for this turn (no wall deletes/moves).
+    ctx.finishOnly = attached.some((a) => a.room)
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const conversation = { password: ctx.password, app: 'editor' as const, maxSteps: MAX_STEPS, runTool: (name: string, input: Record<string, unknown>) => runAssistantTool(name, input, ctx) }
+          const { messages: done, stoppedEarly, stopReason } = await converse(messages, attached.length ? content : message, conversation, setMessages)
+          setMessages(done)
+          if (stoppedEarly) setError('Stopped after many steps. Send another message to continue.')
+          // A reply cut off for length, or an empty one, would otherwise end in silence.
+          else if (stopReason === 'max_tokens') setError('The reply was too long and was cut off. Ask for a smaller step.')
+          else if (lines(done[done.length - 1], done.length - 1, done).length === 0) setError(`Claude stopped without answering${stopReason ? ` (${stopReason})` : ''}. Send "continue" to carry on.`)
+          break
+        } catch (err) {
+          if (err instanceof AgentError && err.status === 401 && attempt === 0) {
+            const entered = window.prompt('Enter the access password')
+            if (entered) {
+              ctx.password = entered
+              useStore.getState().setAccessPassword(entered)
+              continue
+            }
           }
+          // Back to before this message. Changes already made to the model stay, and can be undone.
+          setMessages(messages)
+          ctx.photos.length = first
+          ctx.plans.length = first
+          setAttached(attached)
+          setText(message)
+          setError(err instanceof Error ? err.message : String(err))
+          break
         }
-        // Back to before this message. Changes already made to the model stay, and can be undone.
-        setMessages(messages)
-        ctx.photos.length = first
-        ctx.plans.length = first
-        setAttached(attached)
-        setText(message)
-        setError(err instanceof Error ? err.message : String(err))
-        break
       }
+    } finally {
+      ctx.finishOnly = false
+      setBusy(false)
     }
-    setBusy(false)
   }
 
   if (!open) {

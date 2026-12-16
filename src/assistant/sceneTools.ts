@@ -8,7 +8,7 @@ import { pointInPolygon } from '../model/lights'
 import { LIBRARY, createObject, resizeObject, type ObjectKind } from '../model/objects'
 import { editOpening, openingAt, type Opening, type OpeningType } from '../model/openings'
 import { detectRooms } from '../model/rooms'
-import { closestPointOnSegment, createWall, distance, wallLength, type Vec2, type Wall } from '../model/walls'
+import { createWall, distance, slideWalls, wallLength, type Vec2, type Wall } from '../model/walls'
 
 type Store = Pick<typeof useStore, 'getState' | 'setState'>
 type Input = Record<string, unknown>
@@ -21,9 +21,6 @@ const at = (p: Vec2) => `(${round(p.x)}, ${round(p.z)})`
 /** Nothing in a home is further than this from the origin; beyond it is a slip such as centimetres given as metres. */
 const MAX_COORDINATE = 500
 const MAX_WALLS_AT_ONCE = 80
-/** Wall ends this close to a moved wall are joined to it, and move with it. */
-const JOINED = 0.02
-
 function find<T extends { id: string }>(list: T[], id: unknown, what: string): T {
   const matches = typeof id === 'string' && id ? list.filter((x) => x.id.startsWith(id)) : []
   if (matches.length !== 1) throw new Error(`There is no ${what} with id "${String(id)}". Call get_scene for the ids.`)
@@ -45,8 +42,15 @@ function number(value: unknown, name: string, min: number, max: number): number 
 /** The number if one was given, checked. */
 const optional = (input: Input, name: string, min: number, max: number) => (input[name] === undefined ? undefined : number(input[name], name, min, max))
 
-/** The finish in the input: any of colour, roughness and metalness. A new colour is a plain one, so it replaces a photo texture. */
-function finish(input: Input): Partial<Material> {
+/** Short finish for get_scene: colour, plus pattern or photo when set. */
+function finishLabel(m: Material): string {
+  if (m.textureId) return `${m.color}, photo${m.tileSize !== 1 ? ` (${m.tileSize} m)` : ''}`
+  if (m.pattern) return `${m.color}, ${m.pattern}`
+  return m.color
+}
+
+/** The finish in the input: colour, roughness, metalness; floors may take a pattern; floors/walls may take a photo texture. */
+function finish(input: Input, { allowPattern = false, allowPhoto = false }: { allowPattern?: boolean; allowPhoto?: boolean } = {}): Partial<Material> {
   const look: Partial<Material> = {}
   if (input.color !== undefined) {
     if (typeof input.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(input.color)) throw new Error('color must be a hex colour like "#e8e4dc".')
@@ -57,6 +61,28 @@ function finish(input: Input): Partial<Material> {
   const metalness = optional(input, 'metalness', 0, 1)
   if (roughness !== undefined) look.roughness = roughness
   if (metalness !== undefined) look.metalness = metalness
+  if (input.pattern !== undefined) {
+    if (!allowPattern) throw new Error('pattern is only for a floor. Use set_room_finish with part "floor".')
+    if (input.pattern === 'none' || input.pattern === null) {
+      look.pattern = null
+    } else if (input.pattern === 'planks' || input.pattern === 'tiles') {
+      look.pattern = input.pattern
+      look.textureId = null
+      look.tileSize = 1
+    } else {
+      throw new Error('pattern must be "planks", "tiles" or "none".')
+    }
+  }
+  // textureId is set by runAssistantTool after resolving an attached photo; not a model-facing field.
+  if (input.textureId !== undefined) {
+    if (!allowPhoto) throw new Error('A photo texture is only for a floor (set_room_finish) or for paint_walls.')
+    if (typeof input.textureId !== 'string' || !input.textureId) throw new Error('textureId must be a non-empty string.')
+    look.textureId = input.textureId
+    look.pattern = null
+    if (input.color === undefined) look.color = '#ffffff'
+    const tileSize = optional(input, 'tile_size', 0.05, 20)
+    if (tileSize !== undefined) look.tileSize = tileSize
+  }
   return look
 }
 
@@ -79,7 +105,7 @@ export function describeScene(store: Store = useStore): string {
   const rooms = detectRooms(s.walls)
   const lines = ['Axes: x runs across the plan (right is +), z runs down it (down is +). Everything is in metres.', '', `Walls (${s.walls.length}):`]
   for (const w of s.walls) {
-    lines.push(`- wall ${short(w.id)}: ${at(w.start)} to ${at(w.end)}, ${round(wallLength(w))} long, ${round(w.height)} high, ${round(w.thickness)} thick, colour ${w.material.color}`)
+    lines.push(`- wall ${short(w.id)}: ${at(w.start)} to ${at(w.end)}, ${round(wallLength(w))} long, ${round(w.height)} high, ${round(w.thickness)} thick, ${finishLabel(w.material)}`)
     for (const o of s.openings.filter((o) => o.wallId === w.id)) {
       lines.push(`  - ${o.type} ${short(o.id)}: centre ${round(o.position)} m from the wall's start, ${round(o.width)} wide, ${round(o.height)} high${o.sill ? `, sill ${round(o.sill)}` : ''}`)
     }
@@ -87,7 +113,7 @@ export function describeScene(store: Store = useStore): string {
   lines.push('', `Rooms (${rooms.length}, worked out from the walls):`)
   rooms.forEach((room, i) => {
     const m = s.roomMaterials[room.id] ?? s.roomDefaults
-    lines.push(`- room ${i + 1}: ${round(room.area)} m2, centre ${at(room.centre)}, walls ${room.wallIds.map(short).join(' ')}, floor ${m.floor.color}, ceiling ${m.ceiling.color}`)
+    lines.push(`- room ${i + 1}: ${round(room.area)} m2, centre ${at(room.centre)}, walls ${room.wallIds.map(short).join(' ')}, floor ${finishLabel(m.floor)}, ceiling ${finishLabel(m.ceiling)}`)
   })
   lines.push('', `Furniture (${s.objects.length}):`)
   for (const o of s.objects) {
@@ -157,18 +183,9 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
     const wall = find(s.walls, input.id, 'wall')
     const [dx, dz] = [number(input.dx ?? 0, 'dx', -100, 100), number(input.dz ?? 0, 'dz', -100, 100)]
     if (dx === 0 && dz === 0) throw new Error('Give dx or dz, in metres: how far to move the wall.')
-    const shift = (p: Vec2) => ({ x: p.x + dx, z: p.z + dz })
-    // The ends of other walls that meet this one go with it, so rooms stay closed and those walls stretch or shrink.
-    const joined = (p: Vec2) => distance(p, closestPointOnSegment(p, wall.start, wall.end)) <= JOINED
-    let stretched = 0
-    const walls = s.walls.map((w) => {
-      if (w.id === wall.id) return { ...w, start: shift(w.start), end: shift(w.end) }
-      const [a, b] = [joined(w.start), joined(w.end)]
-      if (!a && !b) return w
-      stretched++
-      return { ...w, start: a ? shift(w.start) : w.start, end: b ? shift(w.end) : w.end }
-    })
-    if (walls.some((w) => wallLength(w) < 0.05)) throw new Error('That would squash a joined wall to nothing. Move it less, or delete that wall first.')
+    const walls = slideWalls(s.walls, wall.id, dx, dz)
+    if (typeof walls === 'string') throw new Error(walls)
+    const stretched = walls.filter((w, i) => w !== s.walls[i] && w.id !== wall.id).length
     store.setState({ walls })
     const moved = walls.find((w) => w.id === wall.id)!
     return `Moved wall ${short(wall.id)} to ${at(moved.start)} - ${at(moved.end)}. ${stretched} joined wall${stretched === 1 ? '' : 's'} stretched with it. Furniture did not move.`
@@ -184,8 +201,9 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
 
   paint_walls(input, store) {
     const s = store.getState()
-    const look = finish(input)
-    if (Object.keys(look).length === 0) throw new Error('Give a color, roughness or metalness.')
+    const look = finish(input, { allowPhoto: true })
+    if (Object.keys(look).length === 0) throw new Error('Give a color, roughness, metalness or photo.')
+    if (look.textureId && !Object.hasOwn(s.textures, look.textureId)) throw new Error('That photo texture is not in the project.')
     let ids: Set<string> | null = null
     if (input.room !== undefined) {
       const rooms = detectRooms(s.walls)
@@ -196,7 +214,8 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
     const walls = s.walls.map((w) => (!ids || ids.has(w.id) ? { ...w, material: { ...w.material, ...look } } : w))
     store.setState({ walls })
     const count = ids ? ids.size : walls.length
-    return `Painted ${count} wall${count === 1 ? '' : 's'}${ids ? ` of room ${input.room}` : ''}. A wall has one finish for both of its sides, so a wall between two rooms changes in both.`
+    const how = look.textureId ? ' with a photo' : look.color ? ` ${look.color}` : ''
+    return `Painted ${count} wall${count === 1 ? '' : 's'}${ids ? ` of room ${input.room}` : ''}${how}. A wall has one finish for both of its sides, so a wall between two rooms changes in both.`
   },
 
   add_opening(input, store) {
@@ -234,7 +253,7 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
 
   add_furniture(input, store) {
     const s = store.getState()
-    if (typeof input.kind !== 'string' || !(input.kind in LIBRARY)) throw new Error(`kind must be one of: ${Object.keys(LIBRARY).join(', ')}.`)
+    if (typeof input.kind !== 'string' || !Object.hasOwn(LIBRARY, input.kind)) throw new Error(`kind must be one of: ${Object.keys(LIBRARY).join(', ')}.`)
     const made = createObject(input.kind as ObjectKind, point(input.position, 'position'))
     const object = resizeObject(made, {
       rotation: optional(input, 'rotation', -360, 360) ?? 0,
@@ -269,19 +288,26 @@ const TOOLS: Record<string, (input: Input, store: Store) => string> = {
     const s = store.getState()
     const part = input.part === 'ceiling' ? 'ceiling' : input.part === 'floor' ? 'floor' : undefined
     if (!part) throw new Error('part must be "floor" or "ceiling".')
-    const look = finish(input)
-    if (Object.keys(look).length === 0) throw new Error('Give a color, roughness or metalness.')
+    const look = finish(input, { allowPattern: part === 'floor', allowPhoto: part === 'floor' })
+    if (Object.keys(look).length === 0) throw new Error('Give a color, roughness, metalness, pattern or photo.')
+    if (look.textureId && !Object.hasOwn(s.textures, look.textureId)) throw new Error('That photo texture is not in the project.')
     const change = (m: RoomMaterials): RoomMaterials => ({ ...m, [part]: { ...m[part], ...look } })
+    const describe = (m: Material) => {
+      const bits = [m.color]
+      if (m.textureId) bits.push('photo')
+      else if (m.pattern) bits.push(m.pattern)
+      return bits.join(', ')
+    }
     if (input.room === undefined || input.room === 'all') {
       store.setState({ roomDefaults: change(s.roomDefaults), roomMaterials: Object.fromEntries(Object.entries(s.roomMaterials).map(([id, m]) => [id, change(m)])) })
-      return `Every room's ${part} is now ${change(s.roomDefaults)[part].color}.`
+      return `Every room's ${part} is now ${describe(change(s.roomDefaults)[part])}.`
     }
     const rooms = detectRooms(s.walls)
     const room = rooms[number(input.room, 'room', 1, Math.max(rooms.length, 1)) - 1]
     if (!room) throw new Error('There are no rooms yet: a room needs a closed loop of walls.')
     const next = change(s.roomMaterials[room.id] ?? s.roomDefaults)
     store.setState({ roomMaterials: { ...s.roomMaterials, [room.id]: next } })
-    return `Room ${input.room}'s ${part} is now ${next[part].color}.`
+    return `Room ${input.room}'s ${part} is now ${describe(next[part])}.`
   },
 
   set_sun(input, store) {
@@ -326,7 +352,6 @@ export const SCENE_TOOL_NAMES = Object.keys(TOOLS)
 
 /** Runs one of the tools above. Throws, changing nothing, if the tool or its input is wrong. */
 export function applySceneTool(name: string, input: Input, store: Store = useStore): string {
-  const tool = TOOLS[name]
-  if (!tool) throw new Error(`Unknown tool: ${name}`)
-  return tool(input, store)
+  if (!Object.hasOwn(TOOLS, name)) throw new Error(`Unknown tool: ${name}`)
+  return TOOLS[name](input, store)
 }

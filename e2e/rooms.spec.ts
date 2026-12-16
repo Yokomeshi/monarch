@@ -20,7 +20,7 @@ test('floors and ceilings render, and a room is edited through its floor', async
   await click(app, floor)
   await expect(app.getByRole('heading', { name: 'Selected room' })).toBeVisible()
   await expect(app.getByTestId('selected-area')).toHaveText('22.52 m²')
-  await expect(floorControls.getByTestId('material-name')).toHaveText('Wood')
+  await expect(floorControls.getByTestId('material-name')).toHaveText('Planks')
 
   await floorControls.getByRole('radio', { name: 'Concrete' }).click()
   ;[r, g, b] = await colourAt(app, floor)
@@ -63,7 +63,7 @@ test('a partition makes two rooms with their own floors, and one can be applied 
 
   await click(app, at(1, 0))
   await expect(app.getByTestId('selected-area')).toHaveText('14.82 m²')
-  await expect(floorName, 'the other room keeps the default').toHaveText('Wood')
+  await expect(floorName, 'the other room keeps the default').toHaveText('Planks')
 
   await click(app, at(-2, 0))
   await app.getByRole('button', { name: 'Apply to all rooms' }).click()

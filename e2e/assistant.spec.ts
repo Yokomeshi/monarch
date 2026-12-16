@@ -1,5 +1,5 @@
 import { test as plain } from '@playwright/test'
-import { click, colourAt, drawRoom, expect, test, topView } from './helpers'
+import { click, colourAt, drawRoom, expect, setView, test, topView } from './helpers'
 
 // The model is replaced by a script of replies. Everything else is real: the editor, its store,
 // the 3D view and the picture of it.
@@ -208,13 +208,27 @@ test('the assistant traces a plan, the user leaves a wall out in the review, and
   const built = results(sent[5])[0].content as string
   expect(built).toContain('Added 7 walls')
   expect(built).toContain('The user chose to leave out wall 1.')
+  // The drawing sits under the model, at the scale the walls were built with.
+  await expect(app.getByTestId('plan-size')).toBeVisible()
 })
 
 test('a photo is pinned to the room it shows by clicking that room', async ({ app }) => {
   const sent: Sent[] = []
+  const reply = (call: number) => {
+    if (call === 0) {
+      return turn(
+        tool('a', 'set_room_finish', { room: 1, part: 'floor', photo: 1, tile_size: 0.3 }),
+        tool('b', 'paint_walls', { room: 1, color: '#c8d4b8' }),
+        tool('c', 'set_room_finish', { room: 1, part: 'ceiling', color: '#f5f2ea' }),
+        tool('d', 'set_view', { mode: 'inside', position: [-2, -1], look_at: [0, 0] }),
+        tool('e', 'look', {}),
+      )
+    }
+    return say('Matched the room: floor photo, wall colour, plain ceiling. Guessed none.')
+  }
   await app.route('**/agent', async (route) => {
     sent.push(route.request().postDataJSON())
-    await route.fulfill({ json: say('Matched the room.') })
+    await route.fulfill({ json: reply(sent.length - 1) })
   })
   await app.getByRole('button', { name: 'Assistant' }).click()
   await app.getByTestId('assistant-photo').setInputFiles('e2e/fixtures/green-tile.png')
@@ -232,6 +246,20 @@ test('a photo is pinned to the room it shows by clicking that room', async ({ ap
   const message = app.getByLabel('Message to the assistant')
   await message.fill('match this room to the photo')
   await message.press('Enter')
-  await expect(app.getByText('Matched the room.')).toBeVisible({ timeout: 30_000 })
+  await expect(app.getByText(/Matched the room/)).toBeVisible({ timeout: 30_000 })
   expect(JSON.stringify(sent[0].messages[0].content)).toContain('Photo 1, taken in room 1:')
+  const [floor, walls, ceiling, view, look] = results(sent[1])
+  expect(floor.content).toContain('photo')
+  expect(walls.content).toContain('Painted 4 walls')
+  expect(ceiling.content).toContain('ceiling is now #f5f2ea')
+  expect(view.content).toContain('Standing in room')
+  expect((look.content as { type: string }[])[0].type).toBe('image')
+
+  // Leave walk mode so Top selection works cleanly.
+  await app.keyboard.press('Escape')
+  await setView(app, 'Top')
+  const atTop = await topView(app)
+  await click(app, atTop(-2, -1))
+  await expect(app.getByTestId('material-floor').getByTestId('material-name')).toHaveText(/Photo/)
+  await expect(app.getByTestId('material-ceiling').getByLabel('Color')).toHaveValue('#f5f2ea')
 })

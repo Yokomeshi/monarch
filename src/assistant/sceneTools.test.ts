@@ -12,7 +12,7 @@ const ROOM = { walls: [{ start: [0, 0], end: [5, 0] }, { start: [5, 0], end: [5,
 
 beforeEach(() => {
   useStore.setState({
-    walls: [], openings: [], objects: [], lights: [], past: [], future: [], roomDefaults: ROOM_DEFAULTS, roomMaterials: {}, sun: DEFAULT_SUN,
+    walls: [], openings: [], objects: [], lights: [], past: [], future: [], roomDefaults: ROOM_DEFAULTS, roomMaterials: {}, textures: {}, sun: DEFAULT_SUN,
     selectedWallId: null, selectedOpeningId: null, selectedObjectId: null, selectedRoomId: null,
     tool: 'none', viewMode: '3d', cutaway: false, walkStart: null, frameExtent: null,
   })
@@ -119,18 +119,36 @@ describe('furniture and finishes', () => {
   })
 
   it('lists the kinds when asked for one that does not exist', () => {
-    expect(() => run('add_furniture', { kind: 'piano', position: [0, 0] })).toThrow('kind must be one of: bed, sofa, table')
+    expect(() => run('add_furniture', { kind: 'piano', position: [0, 0] })).toThrow('kind must be one of: bed, sofa, curvedSofa, table')
+    expect(() => run('add_furniture', { kind: '__proto__', position: [0, 0] })).toThrow('kind must be one of')
+    expect(() => run('add_furniture', { kind: 'constructor', position: [0, 0] })).toThrow('kind must be one of')
   })
 
   it('sets a room\'s floor, or every room\'s, and the sun', () => {
     run('add_walls', ROOM)
-    expect(run('set_room_finish', { room: 1, part: 'floor', color: '#b98c5a' })).toBe("Room 1's floor is now #b98c5a.")
+    // Defaults already use planks; a colour change keeps the pattern.
+    expect(run('set_room_finish', { room: 1, part: 'floor', color: '#b98c5a' })).toBe("Room 1's floor is now #b98c5a, planks.")
     const room = detectRooms(state().walls)[0]
-    expect(state().roomMaterials[room.id].floor.color).toBe('#b98c5a')
+    expect(state().roomMaterials[room.id].floor).toMatchObject({ color: '#b98c5a', pattern: 'planks' })
+    expect(run('set_room_finish', { room: 1, part: 'floor', pattern: 'tiles' })).toBe("Room 1's floor is now #b98c5a, tiles.")
+    expect(state().roomMaterials[room.id].floor.pattern).toBe('tiles')
+    expect(() => run('set_room_finish', { part: 'ceiling', pattern: 'planks' })).toThrow('pattern is only for a floor')
     run('set_room_finish', { part: 'ceiling', color: '#ffffff' })
     expect(state().roomDefaults.ceiling.color).toBe('#ffffff')
-    expect(state().roomMaterials[room.id]).toMatchObject({ floor: { color: '#b98c5a' }, ceiling: { color: '#ffffff' } })
+    expect(state().roomMaterials[room.id]).toMatchObject({ floor: { color: '#b98c5a', pattern: 'tiles' }, ceiling: { color: '#ffffff' } })
     expect(() => run('set_room_finish', { room: 4, part: 'floor', color: '#000000' })).toThrow('room must be a number from 1 to 1')
+
+    const textureId = state().addTextureUrl('data:image/png;base64,abc', 'Photo 1')
+    expect(run('set_room_finish', { room: 1, part: 'floor', textureId, tile_size: 0.3 })).toBe("Room 1's floor is now #ffffff, photo.")
+    expect(state().roomMaterials[room.id].floor).toMatchObject({ textureId, pattern: null, color: '#ffffff', tileSize: 0.3 })
+    expect(() => run('set_room_finish', { part: 'ceiling', textureId })).toThrow('photo texture is only for a floor')
+    expect(run('paint_walls', { room: 1, textureId, tile_size: 0.5 })).toContain('with a photo')
+    expect(state().walls[0].material).toMatchObject({ textureId, tileSize: 0.5, color: '#ffffff' })
+    expect(run('get_scene', {})).toContain('photo (0.5 m)')
+    expect(run('get_scene', {})).toContain('floor #ffffff, photo (0.3 m)')
+    expect(() => run('set_room_finish', { room: 1, part: 'floor', textureId: 'missing' })).toThrow('not in the project')
+    expect(() => run('set_room_finish', { room: 1, part: 'floor', textureId: '__proto__' })).toThrow('not in the project')
+
     expect(run('set_sun', { enabled: true, hour: 18 })).toContain('18 h')
     expect(state().sun).toMatchObject({ enabled: true, hour: 18 })
   })
@@ -179,7 +197,8 @@ describe('describeScene', () => {
     const wall = state().walls[0]
     useStore.setState({ selectedWallId: wall.id })
     const text = describeScene()
-    expect(text).toContain(`- wall ${short(wall.id)}: (0, 0) to (5, 0), 5 long, 2.7 high, 0.15 thick, colour #e8e4dc`)
+    expect(text).toContain(`- wall ${short(wall.id)}: (0, 0) to (5, 0), 5 long, 2.7 high, 0.15 thick, #e8e4dc`)
+    expect(text).toMatch(/floor #[0-9a-f]+, planks/)
     expect(text).toContain(`  - door ${short(state().openings[0].id)}: centre 2 m from the wall's start, 0.9 wide, 2.1 high`)
     expect(text).toMatch(/- room 1: \d+(\.\d+)? m2, centre \(2\.5, 2\)/)
     expect(text).toContain(`- bed ${short(state().objects[0].id)}: centre (1.5, 2)`)
@@ -204,5 +223,7 @@ describe('undo', () => {
 
   it('rejects a tool it does not have', () => {
     expect(() => run('launch_missiles', {})).toThrow('Unknown tool: launch_missiles')
+    expect(() => run('__proto__', {})).toThrow('Unknown tool')
+    expect(() => run('constructor', {})).toThrow('Unknown tool')
   })
 })

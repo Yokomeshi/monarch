@@ -90,8 +90,20 @@ describe('parseProject', () => {
     ['a plan image that is not an image', (d: any) => (d.plan.image = 'javascript:alert(1)')],
     ['a zero plan scale', (d: any) => (d.plan.metresPerPx = 0)],
     ['a texture that is not an image', (d: any) => (d.textures.tex1.image = 'https://example.com/x.png')],
+    ['furniture kind __proto__', (d: any) => (d.objects[0].kind = '__proto__')],
   ])('rejects %s', (_name, edit) => {
     expect(parse(edit)).toThrow(/damaged/)
+  })
+
+  it('keeps a texture id of __proto__ as a normal key, without polluting the map', () => {
+    const project = parse((d) => {
+      // A stringified "__proto__" key; object literals / JSON.stringify would treat it as a prototype setter.
+      d.textures = JSON.parse(`{"tex1":${JSON.stringify(d.textures.tex1)},"__proto__":{"name":"evil.png","image":${JSON.stringify(IMG)}}}`)
+    })()
+    expect(Object.getPrototypeOf(project.textures)).toBeNull()
+    expect(Object.hasOwn(project.textures, '__proto__')).toBe(true)
+    expect(Object.getOwnPropertyDescriptor(project.textures, '__proto__')?.value).toEqual({ name: 'evil.png', image: IMG })
+    expect(project.textures.tex1).toEqual({ name: 'tile.png', image: IMG })
   })
 
   it('opens a version 1 file, which has no room materials, with the defaults', () => {

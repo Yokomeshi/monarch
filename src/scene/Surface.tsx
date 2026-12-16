@@ -1,8 +1,9 @@
-import { Suspense, useMemo } from 'react'
+import { Suspense, useEffect, useMemo } from 'react'
 import { useLoader } from '@react-three/fiber'
 import { RepeatWrapping, SRGBColorSpace, TextureLoader, type Side } from 'three'
 import { useStore } from '../store'
 import type { Material } from '../model/materials'
+import { floorPatternTexture } from '../model/floorPattern'
 
 interface Props {
   material: Material
@@ -17,12 +18,35 @@ export function Surface({ material, side, shadowSide }: Props) {
   const plain = (
     <meshStandardMaterial color={material.color} roughness={material.roughness} metalness={material.metalness} side={side} shadowSide={shadowSide} />
   )
+  if (material.pattern) {
+    return <Patterned material={material} side={side} shadowSide={shadowSide} />
+  }
   if (!textureUrl) return plain
   // Show the plain colour while the photo loads.
   return (
     <Suspense fallback={plain}>
       <Textured material={material} textureUrl={textureUrl} side={side} shadowSide={shadowSide} />
     </Suspense>
+  )
+}
+
+function Patterned({ material, side, shadowSide }: Props) {
+  const map = useMemo(
+    () => floorPatternTexture(material.pattern!, material.color, material.tileSize),
+    [material.pattern, material.color, material.tileSize],
+  )
+  useEffect(() => () => map.dispose(), [map])
+  // The pattern already carries the colour; tint stays white so it is not double-multiplied.
+  return (
+    <meshStandardMaterial
+      key={map.uuid}
+      map={map}
+      color="#ffffff"
+      roughness={material.roughness}
+      metalness={material.metalness}
+      side={side}
+      shadowSide={shadowSide}
+    />
   )
 }
 

@@ -71,6 +71,7 @@ export function WallPanel() {
             )}
           </p>
           <p className="hint">
+            Drag the wall to slide it: walls joined to it stretch with it. Drag an end to move that corner.
             <kbd>Shift</kbd>-click more walls or furniture to select them too.
           </p>
         </>

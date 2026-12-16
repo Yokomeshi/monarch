@@ -23,6 +23,11 @@ export interface AssistantContext {
   renders: number
   /** The last reading of each plan, by photo number: for build_plan, and for setting the scale from a room's size. */
   readings: Map<number, PlanReadingKept>
+  /**
+   * True for this message when a room-pinned photo was attached: finish-matching only.
+   * Layout tools that delete or move walls are refused until the next message.
+   */
+  finishOnly: boolean
 }
 
 /** What read_floor_plan tells the model about the walls it found with a scale. */
@@ -86,7 +91,7 @@ async function tracePlan(input: Record<string, unknown>, ctx: AssistantContext):
     ...unfinished,
     ...untraced.map((c) => `read_floor_plan found a line at [${[c.start.x, c.start.y, c.end.x, c.end.y].map((n) => Math.round(n * k)).join(', ')}] that no wall of yours lies along: a wall you missed? Closets, kitchens and short stubs are easy to miss.`),
   ]
-  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found, flags })
+  ctx.readings.set(number, { plan, walls: placed, size, excluded: new Set(), candidates: found, flags, metresPerPx: placed[0] && plan?.[0] ? metresOf(placed[0], plan[0]) : undefined, image: url })
   const hint = flags.length ? `\n${OPEN_POINTS}\n${flags.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : ''
   return [
     { type: 'text', text: PLAN_CAPTION },
@@ -108,6 +113,26 @@ const MIN_DOOR = 0.7
 
 /** add_walls takes this many walls in one call. */
 const WALLS_AT_ONCE = 80
+
+/** Metres per pixel, from a wall's length in the image and in the reading. */
+function metresOf(px: DetectedWall, wall: { start: [number, number]; end: [number, number] }): number | undefined {
+  const pixels = Math.hypot(px.end.x - px.start.x, px.end.y - px.start.y)
+  const metres = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
+  return pixels > 0 && metres > 0 ? metres / pixels : undefined
+}
+
+/** Put the plan image under the model, scaled, so the walls sit on the drawing. */
+function showReading(reading: PlanReadingKept) {
+  if (!reading.image || !reading.metresPerPx) return
+  useStore.getState().showPlan({
+    url: reading.image,
+    name: 'Floor plan',
+    widthPx: reading.size.width,
+    heightPx: reading.size.height,
+    metresPerPx: reading.metresPerPx,
+    calibrated: true,
+  })
+}
 
 /** Adds the walls last read from a plan to the model. */
 function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): string {
@@ -133,6 +158,7 @@ function buildPlan(input: Record<string, unknown>, ctx: AssistantContext): strin
       }),
     }))
   if (walls.length === 0) throw new Error('That leaves no walls to add.')
+  showReading(reading!)
   const reports: string[] = []
   for (let i = 0; i < walls.length; i += WALLS_AT_ONCE) {
     reports.push(applySceneTool('add_walls', { walls: walls.slice(i, i + WALLS_AT_ONCE), ...(input.height !== undefined && { height: input.height }) }))
@@ -174,10 +200,49 @@ async function renderTool(input: Record<string, unknown>, ctx: AssistantContext)
   return [{ type: 'text', text: RENDER_CAPTION }, image(await renderPhotoreal([view(1024, true)], style, ctx.password))]
 }
 
+/** Resolves photo number into a store texture id for set_room_finish (floor) or paint_walls. Drops any model-supplied textureId. */
+function withPhotoTexture(name: string, input: Record<string, unknown>, ctx: AssistantContext): Record<string, unknown> {
+  const { textureId: _drop, ...rest } = input
+  if (rest.photo === undefined) return rest
+  // Photo textures are room-scoped only: never every wall / every floor from an image alone.
+  if (rest.room === undefined || rest.room === 'all') {
+    throw new Error('photo requires a room number. Match one room at a time; do not apply a photo to every room.')
+  }
+  if (name === 'set_room_finish' && rest.part !== 'floor') {
+    throw new Error('photo is only for a floor. Use set_room_finish with part "floor".')
+  }
+  const n = Number(rest.photo)
+  if (!Number.isInteger(n) || n < 1) throw new Error('photo must be a photo number from 1.')
+  const url = ctx.photos[n - 1]
+  if (!url) throw new Error(`There is no photo ${rest.photo}. ${ctx.photos.length} photo(s) have been attached.`)
+  return { ...rest, textureId: useStore.getState().addTextureUrl(url, `Photo ${n}`) }
+}
+
+/** Layout tools blocked while matching a pinned room photo (finishOnly). */
+const LAYOUT_LOCKED = new Set(['delete_wall', 'move_wall', 'add_walls', 'add_opening', 'update_opening', 'delete_opening'])
+
+const FINISH_ONLY_LAYOUT =
+  'This message has a room photo to match finishes. Do not change the layout now — match floor, walls and ceiling only, then look. Ask in a new message to change the layout.'
+
+function refuseLayoutIfFinishOnly(name: string, input: Record<string, unknown>, ctx: AssistantContext): string | null {
+  if (!ctx.finishOnly) return null
+  if (LAYOUT_LOCKED.has(name)) {
+    return `${FINISH_ONLY_LAYOUT} (${name.replace(/_/g, ' ')} refused.)`
+  }
+  // update_wall may recolour; refuse when it moves or resizes the wall.
+  if (name === 'update_wall' && (input.start !== undefined || input.end !== undefined || input.height !== undefined || input.thickness !== undefined)) {
+    return `${FINISH_ONLY_LAYOUT} (move or resize wall refused.)`
+  }
+  return null
+}
+
 export async function runAssistantTool(name: string, input: Record<string, unknown>, ctx: AssistantContext): Promise<ToolOutcome> {
   try {
     if (SCENE_TOOL_NAMES.includes(name)) {
-      const content = applySceneTool(name, input)
+      const locked = refuseLayoutIfFinishOnly(name, input, ctx)
+      if (locked) return { content: locked, is_error: true }
+      const toolInput = name === 'set_room_finish' || name === 'paint_walls' ? withPhotoTexture(name, input, ctx) : input
+      const content = applySceneTool(name, toolInput)
       // New walls may be anywhere, and any size: bring them into view.
       if (name === 'add_walls') useStore.getState().frameModel()
       return { content }
@@ -192,11 +257,18 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
       const content = await floorPlanTool(input, ctx, HOW_TO_BUILD)
       // Without a scale yet, the reading's own text asks for an overall length. A room's label does as well here.
       const reading = ctx.readings.get(Number(input.photo))
-      if (reading) reading.candidates = reading.walls
+      if (reading) {
+        reading.candidates = reading.walls
+        reading.image = ctx.plans[Number(input.photo) - 1]
+        reading.metresPerPx = reading.walls[0] && reading.plan?.[0] ? metresOf(reading.walls[0], reading.plan[0]) : reading.metresPerPx
+      }
       return { content: Array.isArray(content) && reading ? [...content, { type: 'text', text: candidates(reading) }] : content }
     }
     if (name === 'trace_plan') return { content: await tracePlan(input, ctx) }
-    if (name === 'build_plan') return { content: buildPlan(input, ctx) }
+    if (name === 'build_plan') {
+      if (ctx.finishOnly) return { content: `${FINISH_ONLY_LAYOUT} (build plan refused.)`, is_error: true }
+      return { content: buildPlan(input, ctx) }
+    }
     return { content: `Unknown tool: ${name}`, is_error: true }
   } catch (err) {
     return { content: err instanceof Error ? err.message : String(err), is_error: true }

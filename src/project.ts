@@ -83,7 +83,8 @@ export function parseProject(text: string): ProjectFile {
   const units = data.units
   if (units !== 'metric' && units !== 'imperial') throw invalid('units')
 
-  const textures: ProjectFile['textures'] = {}
+  // Null prototype so a crafted "__proto__" id cannot replace Object.prototype via assignment.
+  const textures: ProjectFile['textures'] = Object.create(null)
   if (!isObject(data.textures)) throw invalid('textures')
   for (const [id, t] of Object.entries(data.textures)) {
     if (!isObject(t) || typeof t.name !== 'string' || !isImage(t.image)) throw invalid(`texture "${id}"`)
@@ -188,8 +189,8 @@ function parseObjects(
     const label = `furniture ${i + 1}`
     if (!isObject(o) || typeof o.id !== 'string' || !o.id) throw invalid(label)
     const isModel = o.kind === 'model'
-    if (typeof o.kind !== 'string' || !(isModel || o.kind in LIBRARY)) throw invalid(`${label} kind`)
-    if (isModel && (typeof o.modelId !== 'string' || !(o.modelId in models))) {
+    if (typeof o.kind !== 'string' || !(isModel || Object.hasOwn(LIBRARY, o.kind))) throw invalid(`${label} kind`)
+    if (isModel && (typeof o.modelId !== 'string' || !Object.hasOwn(models, o.modelId))) {
       throw invalid(`${label} (its model file is missing)`)
     }
     const { position, rotation } = o
@@ -295,13 +296,16 @@ function parseWallProps(w: Record<string, unknown>, label: string, textures: Pro
 
 function parseMaterial(m: unknown, label: string, textures: ProjectFile['textures']): Material {
   if (!isObject(m)) throw invalid(`${label} material`)
-  const { color, roughness, metalness, textureId, tileSize } = m
+  const { color, roughness, metalness, textureId, tileSize, pattern } = m
   if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)) throw invalid(`${label} color`)
   if (!isUnit(roughness) || !isUnit(metalness) || !isPositive(tileSize)) throw invalid(`${label} material`)
   if (textureId !== null && typeof textureId !== 'string') throw invalid(`${label} material`)
+  // Files from before floor patterns have no pattern field.
+  if (pattern !== undefined && pattern !== null && pattern !== 'planks' && pattern !== 'tiles') throw invalid(`${label} pattern`)
   // A texture missing from the file falls back to the plain colour rather than failing the load.
-  const id = textureId !== null && textureId in textures ? textureId : null
-  return { color, roughness, metalness, textureId: id, tileSize }
+  const id = textureId !== null && Object.hasOwn(textures, textureId) ? textureId : null
+  // A photo wins over a pattern if both somehow appear.
+  return { color, roughness, metalness, textureId: id, pattern: id ? null : ((pattern as 'planks' | 'tiles' | null | undefined) ?? null), tileSize }
 }
 
 const invalid = (what: string) => new Error(`This project file is damaged: invalid ${what}.`)

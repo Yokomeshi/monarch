@@ -43,8 +43,9 @@ function download(url: string, name: string) {
 
 let capturer: ((side: number, clean: boolean) => string) | null = null
 
-/** Behind the model in a clean picture: a pale sky, where the editor itself is dark. */
-const CLEAN_BACKGROUND = new Color('#dfe9f2')
+/** Pale sky behind the model in a clean picture, and while walking (the editor itself is dark). */
+export const CLEAN_SKY = '#dfe9f2'
+const CLEAN_BACKGROUND = new Color(CLEAN_SKY)
 
 /**
  * The 3D view as it is now, as a JPEG data: URL at most `side` pixels on its longest side.
@@ -68,13 +69,15 @@ export function Capture() {
       const { gl, scene, camera } = current()
       const aids = scene.getObjectByName('drafting-aids')
       const background = scene.background
+      const aidsWere = aids?.visible
       if (clean) {
         if (aids) aids.visible = false
         scene.background = CLEAN_BACKGROUND
       }
       // Draw and read straight away, before the canvas is cleared.
       gl.render(scene, camera)
-      if (aids) aids.visible = true
+      // Restore prior visibility (walk keeps drafting aids hidden).
+      if (aids && aidsWere !== undefined) aids.visible = aidsWere
       scene.background = background
       const from = gl.domElement
       const scale = Math.min(1, side / Math.max(from.width, from.height))

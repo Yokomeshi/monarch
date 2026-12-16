@@ -14,7 +14,7 @@ export interface Size3 {
 
 export type CabinetKind = 'baseCabinet' | 'wallCabinet' | 'tallCabinet'
 
-export type ObjectKind = 'bed' | 'sofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | 'bathtub' | 'shower' | 'toilet' | 'sink' | 'fridge' | 'stove' | 'fireplace' | CabinetKind
+export type ObjectKind = 'bed' | 'sofa' | 'curvedSofa' | 'table' | 'chair' | 'desk' | 'wardrobe' | 'bookshelf' | 'counter' | 'bathtub' | 'shower' | 'toilet' | 'sink' | 'fridge' | 'stove' | 'fireplace' | CabinetKind
 
 /** How a cabinet's front is divided. */
 export interface CabinetOptions {
@@ -51,12 +51,15 @@ export interface Part {
   position: [number, number, number]
   /** Soft or contrasting parts (mattress, cushions, worktop, doors), drawn in a lighter tone. */
   accent?: boolean
+  /** Yaw in radians around the part's centre. Absent means axis-aligned. */
+  yaw?: number
 }
 
-const part = (w: number, h: number, d: number, x: number, bottom: number, z: number, accent?: boolean): Part => ({
+const part = (w: number, h: number, d: number, x: number, bottom: number, z: number, accent?: boolean, yaw?: number): Part => ({
   size: [w, h, d],
   position: [x, bottom + h / 2, z],
   ...(accent && { accent }),
+  ...(yaw !== undefined && yaw !== 0 && { yaw }),
 })
 
 /** Four of the same block, one at each corner. */
@@ -178,6 +181,76 @@ export const LIBRARY: Record<ObjectKind, Definition> = {
         part(arm, 0.3 * H, D - back, (W - arm) / 2, seat, back / 2),
         part(W - 2 * arm, 0.08 * H, D - back, 0, seat, back / 2, true),
       ]
+    },
+  },
+  // Arc opening toward +z (crescent). Overlapping yawed boxes so the seat reads as one
+  // continuous banquette and the back as a thin outer ribbon — not freestanding slabs.
+  curvedSofa: {
+    name: 'Curved sofa',
+    size: { width: 2.2, depth: 1.1, height: 0.8 },
+    color: '#7d8794',
+    roughness: 1,
+    parts: ({ width: W, depth: D, height: H }) => {
+      const seatH = 0.42 * H
+      const backH = H - seatH
+      const backT = Math.min(0.14, 0.16 * D)
+      const seatD = Math.min(0.7, 0.5 * D, D - backT - 0.08)
+      // Mild crescent: half-angle from the footprint, capped so sin stays monotonic.
+      const half = Math.min(2 * Math.atan2(2 * D, W), Math.PI * 0.35)
+      const R = (W * 0.46) / Math.sin(half)
+      const cz = R - D * 0.42
+      // Wide, heavily overlapping segments (~0.4 m along the arc) read as one cushion.
+      const arc = R * 2 * half
+      const n = Math.max(7, Math.min(12, Math.round(arc / 0.38)))
+      const step = (2 * half) / n
+      const hx = W / 2
+      const hz = D / 2
+      /** Shrink along-arc width only; keep radial depth so parts stay sofa-shaped. */
+      const fitW = (w0: number, d: number, x: number, z: number, yaw: number): number => {
+        let w = w0
+        const cos = Math.cos(yaw)
+        const sin = Math.sin(yaw)
+        for (let k = 0; k < 20; k++) {
+          let ok = true
+          for (const lx of [-w / 2, w / 2]) {
+            for (const lz of [-d / 2, d / 2]) {
+              if (Math.abs(x + lx * cos + lz * sin) > hx + 1e-12 || Math.abs(z - lx * sin + lz * cos) > hz + 1e-12) ok = false
+            }
+          }
+          if (ok) return w
+          w *= 0.9
+        }
+        return w
+      }
+      const out: Part[] = []
+      for (let i = 0; i < n; i++) {
+        const θ = -half + step * (i + 0.5)
+        const c = Math.cos(θ)
+        const s = Math.sin(θ)
+        const seatR = R - backT - seatD / 2
+        const backR = R - backT / 2
+        const seatX = seatR * s
+        const seatZ = cz - seatR * c
+        const backX = backR * s
+        const backZ = cz - backR * c
+        if (Math.abs(seatX) > hx || Math.abs(seatZ) > hz || Math.abs(backX) > hx || Math.abs(backZ) > hz) continue
+        // ~1.7× chord so neighbours fuse into a continuous seat and back ribbon.
+        const seatW = fitW(2 * seatR * Math.sin(step / 2) * 1.7, seatD, seatX, seatZ, θ)
+        const backW = fitW(2 * backR * Math.sin(step / 2) * 1.7, backT, backX, backZ, θ)
+        if (seatW < 0.08 || backW < 0.08) continue
+        out.push(
+          part(seatW, seatH, seatD, seatX, 0, seatZ, false, θ),
+          part(backW, backH, backT, backX, seatH, backZ, false, θ),
+          part(seatW * 0.9, 0.07 * H, seatD * 0.82, seatX, seatH, seatZ, true, θ),
+        )
+      }
+      if (out.length === 0) {
+        out.push(
+          part(W * 0.9, seatH, seatD, 0, 0, 0),
+          part(W * 0.9, backH, backT, 0, seatH, -D / 2 + backT / 2),
+        )
+      }
+      return out
     },
   },
   table: {
@@ -402,7 +475,7 @@ export function createObject(kind: ObjectKind, position: Vec2): PlacedObject {
     position,
     rotation: 0,
     size: { ...size },
-    material: { color, roughness, metalness: 0, textureId: null, tileSize: 1 },
+    material: { color, roughness, metalness: 0, textureId: null, pattern: null, tileSize: 1 },
     ...(cabinet && { cabinet: { ...cabinet } }),
     ...(elevation !== undefined && { elevation }),
   }
@@ -489,6 +562,6 @@ export function createModelObject(modelId: string, size: Size3, position: Vec2):
     rotation: 0,
     size: { ...size },
     // Used by .obj models, which carry no materials of their own.
-    material: { color: '#c8c4bc', roughness: 0.8, metalness: 0, textureId: null, tileSize: 1 },
+    material: { color: '#c8c4bc', roughness: 0.8, metalness: 0, textureId: null, pattern: null, tileSize: 1 },
   }
 }

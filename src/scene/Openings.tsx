@@ -19,6 +19,8 @@ export function Openings() {
   const selectedOpeningId = useStore((s) => s.selectedOpeningId)
   const selectable = useStore((s) => s.tool === 'none')
   const selectOpening = useStore((s) => s.selectOpening)
+  // Top view keeps the plan symbol (open leaf + arc). Overview and walk draw the leaf closed.
+  const planSymbol = useStore((s) => s.viewMode === 'top' && s.tool !== 'walk')
   // Walking shows the walls at full height.
   const cut = useStore((s) => (s.cutaway && s.tool !== 'walk' ? CUT_HEIGHT : null))
   const wallById = useMemo(() => new Map(walls.map((w) => [w.id, w])), [walls])
@@ -37,6 +39,7 @@ export function Openings() {
         // In cutaway view the cut may pass through the opening, leaving it open at the top.
         const topCut = fitted.height < fitOpening(o, length, wall.height).height - 1e-9
         const dir = { x: (wall.end.x - wall.start.x) / length, z: (wall.end.z - wall.start.z) / length }
+        const selected = o.id === selectedOpeningId
         return (
           // Local axes: x along the wall, y up, z towards the wall's left.
           <group
@@ -48,7 +51,8 @@ export function Openings() {
               opening={fitted}
               thickness={wall.thickness}
               topCut={topCut}
-              selected={o.id === selectedOpeningId}
+              selected={selected}
+              openLeaf={planSymbol || selected}
               onSelect={selectable ? () => selectOpening(o.id) : undefined}
             />
           </group>
@@ -64,10 +68,12 @@ interface ModelProps {
   /** The top of the opening is cut away: no head frame. */
   topCut: boolean
   selected: boolean
+  /** Draw the door open with its swing arc (Top view, or while this door is selected). */
+  openLeaf: boolean
   onSelect?: () => void
 }
 
-function OpeningModel({ opening, thickness, topCut, selected, onSelect }: ModelProps) {
+function OpeningModel({ opening, thickness, topCut, selected, openLeaf, onSelect }: ModelProps) {
   const { width: w, height: h, sill, type } = opening
   const depth = thickness + 0.02 // the frame stands a little proud of the wall
   const midY = sill + h / 2
@@ -101,7 +107,7 @@ function OpeningModel({ opening, thickness, topCut, selected, onSelect }: ModelP
           </mesh>
         </>
       ) : (
-        <DoorLeaf opening={opening} leafHeight={h - head} />
+        <DoorLeaf opening={opening} leafHeight={h - head} open={openLeaf} depth={depth} />
       )}
     </group>
   )
@@ -116,14 +122,36 @@ function FramePiece({ size, position }: { size: [number, number, number]; positi
   )
 }
 
-/** The leaf drawn open at 90 degrees with its swing arc on the floor: the plan symbol, in 3D. */
-function DoorLeaf({ opening, leafHeight }: { opening: Opening; leafHeight: number }) {
+/**
+ * The door leaf. Closed fills the jamb through the wall (overview and walk). Open at 90° with a
+ * floor swing arc is the plan symbol (Top view, or while selected so hinge and swing stay visible).
+ */
+function DoorLeaf({
+  opening,
+  leafHeight,
+  open,
+  depth,
+}: {
+  opening: Opening
+  leafHeight: number
+  open: boolean
+  /** Through-wall depth of a closed leaf: matches the frame so the leaf is visible from outside. */
+  depth: number
+}) {
   const { width: w, sill } = opening
+  if (!open) {
+    return (
+      <mesh position={[0, sill + leafHeight / 2, 0]} castShadow>
+        <boxGeometry args={[Math.max(0.05, w - 0.02), leafHeight, depth]} />
+        <meshStandardMaterial color={LEAF_COLOR} roughness={0.7} />
+      </mesh>
+    )
+  }
   const arc = swingArc(opening, 16)
-  const open = arc[arc.length - 1] // the free edge when open; the hinge is straight below it on the wall line
+  const tip = arc[arc.length - 1] // the free edge when open; the hinge is straight below it on the wall line
   return (
     <>
-      <mesh position={[open.x, sill + leafHeight / 2, open.z / 2]} castShadow>
+      <mesh position={[tip.x, sill + leafHeight / 2, tip.z / 2]} castShadow>
         <boxGeometry args={[LEAF, leafHeight, w]} />
         <meshStandardMaterial color={LEAF_COLOR} roughness={0.7} />
       </mesh>

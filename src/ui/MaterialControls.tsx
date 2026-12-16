@@ -1,7 +1,12 @@
 import { useId, useState } from 'react'
 import { useStore } from '../store'
-import { applyPreset, matchingPreset, PRESETS, type Material } from '../model/materials'
+import { applyFloorPattern, applyPreset, matchingPreset, PRESETS, type FloorPattern, type Material } from '../model/materials'
 import { LengthControl, type LengthRange } from './LengthControl'
+
+const FLOOR_PATTERNS: { id: FloorPattern; label: string }[] = [
+  { id: 'planks', label: 'Planks' },
+  { id: 'tiles', label: 'Tiles' },
+]
 
 const INCH = 0.0254
 const TILE_RANGE: LengthRange = {
@@ -25,12 +30,13 @@ export function MaterialControls({ material, onChange, title = 'Material' }: Pro
   const preset = matchingPreset(material)
   const patch = (p: Partial<Material>) => onChange({ ...material, ...p })
 
+  const floor = title === 'Floor'
   const onFile = async (file: File | undefined) => {
     if (!file) return
     setError(null)
     try {
-      // White tint, so the photo shows in its own colours.
-      patch({ textureId: await addTexture(file), color: '#ffffff' })
+      // White tint, so the photo shows in its own colours. A photo replaces any built-in pattern.
+      patch({ textureId: await addTexture(file), color: '#ffffff', pattern: null })
     } catch {
       setError(`Couldn't read "${file.name}" as an image.`)
     }
@@ -53,12 +59,40 @@ export function MaterialControls({ material, onChange, title = 'Material' }: Pro
           />
         ))}
       </div>
+      {floor && (
+        <div className="row" role="radiogroup" aria-label="Floor pattern">
+          {FLOOR_PATTERNS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={material.pattern === p.id}
+              aria-label={p.label}
+              className={material.pattern === p.id ? 'active' : undefined}
+              onClick={() => onChange(applyFloorPattern(material, p.id))}
+            >
+              {p.label}
+            </button>
+          ))}
+          {material.pattern && (
+            <button type="button" onClick={() => onChange(applyFloorPattern(material, null))}>
+              Plain
+            </button>
+          )}
+        </div>
+      )}
       <p className="hint" data-testid="material-name">
-        {texture ? `Photo: ${texture.name}` : (preset?.name ?? 'Custom')}
+        {texture
+          ? `Photo: ${texture.name}`
+          : material.pattern === 'planks'
+            ? 'Planks'
+            : material.pattern === 'tiles'
+              ? 'Tiles'
+              : (preset?.name ?? 'Custom')}
       </p>
 
       <div className="field-row">
-        <label htmlFor={colorId}>{texture ? 'Tint' : 'Color'}</label>
+        <label htmlFor={colorId}>{texture || material.pattern ? 'Tint' : 'Color'}</label>
         <input id={colorId} type="color" value={material.color} onChange={(e) => patch({ color: e.target.value })} />
         <code>{material.color}</code>
       </div>
